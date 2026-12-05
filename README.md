@@ -6,12 +6,15 @@ The whole app is one file, `index.html`. It runs as a private artifact on claude
 
 ## Screens
 
-- **Home**: who is late, which title papers are ready to give back, and the interest due in the next two weeks.
-- **Loans**: each loan's monthly schedule, what is owed today and the amount to pay it off.
-- **Titles**: every title paper held, where it is kept, photos, and when it was given back.
+- **Dashboard**: what is due today and this week, overdue interest grouped by how late it is (1 to 30, 31 to 60, 61+ days), and an action list with Call, Remind and Record payment buttons on each loan. Promised payments that did not arrive are flagged.
+- **Loans**: each loan's monthly schedule, what is owed today, the amount to pay it off, and a follow-up log of calls, visits and promises to pay.
+- **Collateral**: every title paper held, where it is kept, photos, and when it was given back.
 - **Borrowers**: phone numbers, address, ID number and a guarantor for each borrower.
-- **Payments**: every payment received.
-- **More**: the default rate, the partial-month rule, an Excel export and removing the example loans.
+- **Payments**: every payment received, with search. Each payment has a receipt (English and Khmer) to save as an image, copy, or share to Telegram.
+- **Reports**: the last 12 months of interest due and collected, principal lent and repaid, money still out and monthly yield.
+- **Settings**: the default rate, the partial-month rule, business name for receipts, reminder message wording in Khmer and English, and an Excel export (with a reminder to back up monthly).
+
+Reminders open a ready-made message in Khmer or English that can be copied, shared to Telegram or sent by SMS; sending one adds "Reminder sent" to the loan's follow-ups.
 
 ## How interest works
 

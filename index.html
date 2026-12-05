@@ -99,6 +99,7 @@ p { margin: 0; }
 .kpi-num { font-size: clamp(20px, 5.4vw, 27px); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
 .kpi-sub { font-size: 13px; color: var(--muted); }
 .kpi.is-bad .kpi-num { color: var(--bad); }
+.kpi.is-warn .kpi-num { color: var(--warn); }
 
 .list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
 .row { display: flex; gap: 6px 16px; padding: 12px 16px; border-top: 1px solid var(--line); color: inherit; text-decoration: none; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
@@ -355,6 +356,66 @@ input, select, textarea { min-height: 44px; }
   .sched .c-int { grid-column: 2; grid-row: 2; font-weight: 600; }
   .sheet-foot .btn { flex: 1 1 0; }
 }
+
+/* ---- v1.1 (Dec 2026): today view, follow-ups, reminders, receipts, reports ---- */
+.today-date { color: var(--muted); font-size: 14px; }
+.aging { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.age { background: var(--surface); padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; text-decoration: none; color: inherit; }
+.age-label { font-size: 13px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.age-label::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--line); flex: none; }
+.age.a1 .age-label::before { background: var(--warn); }
+.age.a2 .age-label::before { background: #D9622B; }
+.age.a3 .age-label::before { background: var(--bad); }
+.age-num { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.age.is-zero .age-num { color: var(--muted); font-weight: 500; }
+.age-sub { font-size: 12.5px; color: var(--muted); }
+.row-title a { color: inherit; text-decoration: none; }
+.row-title a:hover { text-decoration: underline; }
+.row-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.row-btns .btn .ico { width: 16px; height: 16px; }
+.fu-kind { font-weight: 600; }
+.msg-box { min-height: 150px; line-height: 1.5; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; align-self: flex-start; }
+.seg label { display: flex; align-items: center; gap: 6px; padding: 8px 14px; font-size: 14px; font-weight: 600; cursor: pointer; min-height: 40px; }
+.seg label + label { border-left: 1px solid var(--line); }
+.seg input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.seg label:has(input:checked) { background: var(--accent); color: var(--accent-ink); }
+.seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.send-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.receipt { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.receipt-head { display: flex; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; align-items: baseline; border-bottom: 1px dashed var(--line); padding-bottom: 10px; }
+.receipt-head b { font-family: var(--font-display); font-size: 19px; }
+.receipt dl { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.receipt dl div { display: flex; justify-content: space-between; gap: 12px; }
+.receipt dt { color: var(--muted); }
+.receipt dt small { display: block; font-size: 12px; }
+.receipt dd { margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.receipt dd small { display: block; font-weight: 400; color: var(--muted); font-size: 12.5px; }
+.receipt .total { border-top: 1px solid var(--line); padding-top: 8px; font-size: 16px; }
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 16px 10px; display: flex; flex-direction: column; gap: 10px; }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.legend .k-due { background: var(--accent-soft); border: 1px solid var(--accent); }
+.legend .k-got { background: var(--accent); }
+.cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; height: 190px; align-items: end; border-bottom: 1px solid var(--line); }
+.col { position: relative; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.col .due, .col .got { position: absolute; bottom: 0; width: min(34px, 80%); border-radius: 4px 4px 0 0; }
+.col .due { background: var(--accent-soft); border: 1px solid var(--accent); border-bottom: 0; }
+.col .got { background: var(--accent); width: min(22px, 52%); }
+.col-labels { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; font-size: 12px; color: var(--muted); text-align: center; }
+.col-labels span { overflow: hidden; white-space: nowrap; }
+.report-table td.num, .report-table th.num { white-space: nowrap; }
+.report-table tfoot td { font-weight: 650; background: var(--sunk); }
+@media (max-width: 560px) {
+  .aging { grid-template-columns: minmax(0, 1fr); }
+  .age { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+  .age-sub { margin-left: auto; }
+  .cols { height: 150px; gap: 3px; }
+  .col-labels { gap: 3px; font-size: 10.5px; }
+  .tab[data-tab="reports"] { display: none; }
+  .row-btns .btn { flex: 1 1 auto; }
+}
 </style>
 
 <header class="top">
@@ -371,6 +432,7 @@ input, select, textarea { min-height: 44px; }
           <details class="menu-wrap show-phone"><summary class="btn primary" aria-label="Create new"><i data-icon="plus"></i>New</summary>
             <div class="menu"><button type="button" data-act="new-loan"><i data-icon="wallet"></i>New loan</button><button type="button" data-act="pay"><i data-icon="banknote"></i>Record payment</button><button type="button" data-act="new-borrower"><i data-icon="user-plus"></i>Add borrower</button></div></details>
         </div>
+        <a class="icon-btn show-phone" href="#reports" aria-label="Reports"><i data-icon="chart"></i></a>
         <a class="icon-btn show-phone" href="#more" aria-label="Settings"><i data-icon="settings"></i></a>
       </div>
     </div>
@@ -380,6 +442,7 @@ input, select, textarea { min-height: 44px; }
       <a class="tab" href="#titles" data-tab="titles"><i data-icon="file"></i><span>Collateral</span></a>
       <a class="tab" href="#borrowers" data-tab="borrowers"><i data-icon="users"></i><span>Borrowers</span></a>
       <a class="tab" href="#payments" data-tab="payments"><i data-icon="banknote"></i><span>Payments</span></a>
+      <a class="tab" href="#reports" data-tab="reports"><i data-icon="chart"></i><span>Reports</span></a>
       <a class="tab" href="#more" data-tab="more"><i data-icon="settings"></i><span>Settings</span></a>
     </nav>
   </div>
@@ -519,13 +582,20 @@ const Engine = (() => {
 
 (() => {
   'use strict';
-  const DEFAULTS = { defaultRate: 0.02, partialMonth: 'full' };
-  const COLLS = ['borrowers', 'loans', 'payments', 'titles'];
+  const DEFAULTS = { defaultRate: 0.02, partialMonth: 'full', businessName: '', businessPhone: '', reminderLang: 'km', tplKmLate: '', tplKmDue: '', tplEnLate: '', tplEnDue: '', lastExportAt: '' };
+  // Reminder templates. {name} {loan} {amount} {due} {days} {lender} are filled in for each borrower.
+  const TPL = {
+    tplKmLate: 'សួស្តី {name}។ នេះជាការរំលឹកពី {lender}។ ការប្រាក់ចំនួន {amount} សម្រាប់កម្ចីលេខ {loan} ត្រូវបង់នៅថ្ងៃទី {due} (យឺត {days} ថ្ងៃហើយ)។ សូមមេត្តាបង់ឱ្យបានឆាប់។ សូមអរគុណ។',
+    tplKmDue: 'សួស្តី {name}។ នេះជាការរំលឹកពី {lender}។ ការប្រាក់ចំនួន {amount} សម្រាប់កម្ចីលេខ {loan} ត្រូវបង់នៅថ្ងៃទី {due}។ សូមអរគុណ។',
+    tplEnLate: 'Hello {name}, this is a reminder from {lender}. Interest of {amount} on loan {loan} was due on {due} ({days} days ago). Please pay as soon as you can. Thank you.',
+    tplEnDue: 'Hello {name}, this is a reminder from {lender}. Interest of {amount} on loan {loan} is due on {due}. Thank you.',
+  };
+  const COLLS = ['borrowers', 'loans', 'payments', 'titles', 'followups'];
   const S = {
-    borrowers: new Map(), loans: new Map(), payments: new Map(), titles: new Map(),
+    borrowers: new Map(), loans: new Map(), payments: new Map(), titles: new Map(), followups: new Map(),
     settings: { ...DEFAULTS }, mode: 'connecting', error: '', canWrite: true, writeKnown: false,
     db: null, assets: null, downloads: null,
-    ui: { loanFilter: 'open', loanQ: '', titleFilter: 'held', titleQ: '', borrowerQ: '', payMonth: 'all' },
+    ui: { loanFilter: 'open', loanQ: '', titleFilter: 'held', titleQ: '', borrowerQ: '', payMonth: 'all', payQ: '' },
   };
 
   // ---------- icons (Lucide outline shapes, inline SVG) ----------
@@ -551,6 +621,12 @@ const Engine = (() => {
     clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>',
     info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+    phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/>',
+    send: '<path d="M14.54 21.69a.5.5 0 0 0 .94-.03l6.5-19a.5.5 0 0 0-.64-.64l-19 6.5a.5.5 0 0 0-.03.94l7.93 3.18a2 2 0 0 1 1.11 1.11z"/><path d="m21.85 2.15-10.94 10.94"/>',
+    chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9M13 17V5M8 17v-3"/>',
+    receipt: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8M12 17.5v-11"/>',
+    copy: '<rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+    note: '<path d="M12 20h9"/><path d="M16.38 3.62a1 1 0 0 1 3 3L7.37 18.64a2 2 0 0 1-.86.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.86z"/>',
   };
   const ico = n => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[n] || ''}</svg>`;
   document.querySelectorAll('i[data-icon]').forEach(el => { el.outerHTML = ico(el.dataset.icon); });
@@ -602,6 +678,55 @@ const Engine = (() => {
   const put = (path, data) => dbCall(() => S.db.doc(path).set(data));
   const patch = (path, data) => dbCall(() => S.db.doc(path).update(data));
   const drop = path => dbCall(() => S.db.doc(path).delete());
+  // settings/main is written whole, so every save carries the other settings along.
+  const saveSettings = changes => {
+    const cur = {};
+    for (const k of Object.keys(DEFAULTS)) cur[k] = S.settings[k] ?? DEFAULTS[k];
+    return put('settings/main', { ...cur, ...changes, updatedAt: new Date().toISOString() });
+  };
+
+  // ---------- contact, reminders and follow-ups ----------
+  const plainName = n => String(n || '').replace(/ \(example\)$/, '');
+  const telNum = p => String(p || '').replace(/[^\d+]/g, '');
+  const tgHandle = b => { const m = [b && b.phone2, b && b.phone].join(' ').match(/(?:t\.me\/|@)([A-Za-z][A-Za-z0-9_]{3,31})/); return m ? m[1] : ''; };
+  const fmtDateKm = s => { if (!Engine.isDate(s)) return ''; const [y, m, d] = s.split('-'); return `${d}/${m}/${y}`; };
+  const tplText = key => (S.settings[key] && String(S.settings[key]).trim()) || TPL[key];
+  // What to remind a borrower about: overdue interest first, else the next payment.
+  function reminderFacts(l, c) {
+    if (!c || !c.valid) return null;
+    if (c.interestOwed > 0.004 && c.firstUnpaid) return { late: c.daysLate > 0, amount: c.interestOwed, due: c.firstUnpaid.due, days: c.daysLate };
+    if (!c.closed && c.next && c.next.interest - c.next.paid > 0.004) return { late: false, amount: c.next.interest - c.next.paid, due: c.next.due, days: 0 };
+    return null;
+  }
+  function reminderText(l, lang) {
+    const M = model(), c = M.calc.get(l.id), f = reminderFacts(l, c);
+    if (!f) return '';
+    const km = lang === 'km';
+    const key = (km ? 'tplKm' : 'tplEn') + (f.late ? 'Late' : 'Due');
+    const lender = S.settings.businessName || (km ? 'ម្ចាស់បំណុល' : 'your lender');
+    const vals = { name: plainName(nameOf(l.borrowerId)), loan: loanNo(l), amount: money(f.amount), due: km ? fmtDateKm(f.due) : fmtDate(f.due), days: String(f.days), lender };
+    return tplText(key).replace(/\{(name|loan|amount|due|days|lender)\}/g, (_, k) => vals[k]);
+  }
+  const FU_KIND = { call: 'Phone call', visit: 'Visit', message: 'Message', reminder: 'Reminder sent', note: 'Note' };
+  // A promise is kept when payments made from the follow-up date up to the promised date reach the promised amount.
+  function promiseState(f, pays, asOf) {
+    if (!f || !Engine.isDate(f.promiseDate)) return null;
+    const paid = pays.filter(p => p.date >= f.date && p.date <= f.promiseDate).reduce((s, p) => s + (Number(p.interest) || 0) + (Number(p.principal) || 0), 0);
+    const need = Number(f.promiseAmount) || 0;
+    if (need > 0 ? paid >= need - 0.004 : paid > 0.004) return 'kept';
+    return asOf > f.promiseDate ? 'broken' : 'pending';
+  }
+  const fuSort = (a, b) => cmp(b.date, a.date) || cmp(b.createdAt, a.createdAt);
+  function latestPromise(M, loanId) {
+    const f = (M.fus.get(loanId) || []).filter(x => Engine.isDate(x.promiseDate)).sort(fuSort)[0];
+    return f ? { f, state: promiseState(f, M.pays.get(loanId) || [], M.asOf) } : null;
+  }
+  function promiseChip(f, state) {
+    const amt = Number(f.promiseAmount) > 0 ? money(Number(f.promiseAmount)) + ' ' : '';
+    if (state === 'kept') return chip(`Promise kept`, 'good');
+    if (state === 'broken') return chip(`Promise broken · ${amt}by ${fmtDate(f.promiseDate)}`, 'bad');
+    return chip(`Promised ${amt}by ${fmtDate(f.promiseDate)}`, 'accent');
+  }
 
   function errText(e) {
     if (e instanceof UserError) return e.message;
@@ -635,12 +760,13 @@ const Engine = (() => {
     const pays = groupBy(S.payments.values(), p => p.loanId);
     const titles = groupBy(S.titles.values(), t => t.loanId);
     const byBorrower = groupBy(S.loans.values(), l => l.borrowerId);
+    const fus = groupBy(S.followups.values(), f => f.loanId);
     const calc = new Map();
     for (const l of S.loans.values()) {
       try { calc.set(l.id, Engine.computeLoan(l, pays.get(l.id) || [], asOf, S.settings.partialMonth)); }
       catch (e) { console.error('loan', l.id, e); }
     }
-    return { asOf, pays, titles, byBorrower, calc };
+    return { asOf, pays, titles, byBorrower, fus, calc };
   }
   const isBehind = c => ['late', 'overdue', 'due-today', 'closed-owing'].includes(c.status);
   const RANK = { overdue: 0, late: 1, 'due-today': 2, 'due-soon': 3, active: 4, 'closed-owing': 5, closed: 6 };
@@ -675,19 +801,56 @@ const Engine = (() => {
     return `<div class="banner">${ico('info')}<div><b>You are viewing sample data.</b> Clear it before entering your own loans.</div><button class="btn small w" type="button" data-act="remove-examples">Clear sample data</button></div>`;
   }
 
+  function backupBanner() {
+    if (![...S.loans.values()].some(l => !l.example)) return '';
+    const last = S.settings.lastExportAt ? String(S.settings.lastExportAt).slice(0, 10) : '';
+    const age = Engine.isDate(last) ? Engine.daysBetween(last, today()) : null;
+    if (age !== null && age < 30) return '';
+    return `<div class="banner">${ico('download')}<div><b>Back up your records.</b> ${age === null ? 'You have not exported a backup yet.' : `Your last Excel backup was ${plural(age, 'day')} ago.`}</div><button class="btn small" type="button" data-act="export" ${S.downloads ? '' : 'disabled'}>${ico('download')}Export to Excel</button></div>`;
+  }
+
+  // One row with its own buttons: call, remind, record payment.
+  function actionRow(a) {
+    const b = a.b || {};
+    const num = telNum(b.phone);
+    const btns = [];
+    if (num) btns.push(`<a class="btn small" href="tel:${esc(num)}">${ico('phone')}Call</a>`);
+    if (a.remind) btns.push(`<button class="btn small w" type="button" data-act="remind" data-loan="${a.loanId}">${ico('send')}Remind</button>`);
+    if (a.pay) btns.push(`<button class="btn small w" type="button" data-act="pay" data-loan="${a.loanId}">${ico('banknote')}Record payment</button>`);
+    if (a.returnId) btns.push(`<button class="btn small primary w" type="button" data-act="return-title" data-id="${a.returnId}">${ico('file-check')}Mark as returned</button>`);
+    const lead = a.stub || `<div class="row-ico ${a.tone}">${ico(a.icon)}</div>`;
+    return `<div class="row stubbed">${lead}
+      <div class="row-main"><div class="row-title"><a href="#loan-${a.loanId}">${esc(b.name || 'Unknown borrower')}</a> <span class="loan-no">${a.no}</span></div>
+        <div class="row-sub">${a.text}${b.phone ? ` · ${esc(b.phone)}` : ''}</div>
+        ${a.chips ? `<div class="row-chips">${a.chips}</div>` : ''}
+        ${btns.length ? `<div class="row-btns">${btns.join('')}</div>` : ''}</div>
+      ${a.side || ''}</div>`;
+  }
+
   function viewHome(M) {
     const loans = [...S.loans.values()];
     if (!loans.length) return exampleBanner() + emptyHome();
-    const ym = M.asOf.slice(0, 7);
-    let lent = 0, open = 0, owed = 0, behind = 0, dueMonth = 0, collected = 0;
+    const ym = M.asOf.slice(0, 7), year = M.asOf.slice(0, 4);
+    const week = Engine.addDays(M.asOf, 7);
+    let lent = 0, open = 0, owed = 0, behind = 0, dueMonth = 0, collected = 0, earnedYear = 0;
+    let dueToday = 0, dueTodayN = 0, dueWeek = 0, dueWeekN = 0;
+    const ages = [{ n: 0, amt: 0 }, { n: 0, amt: 0 }, { n: 0, amt: 0 }];
     for (const l of loans) {
       const c = M.calc.get(l.id); if (!c) continue;
       if (!c.closed) { lent += c.outstanding; open++; }
       if (c.interestOwed > 0.004) owed += c.interestOwed;
       if (c.status === 'overdue' || (c.interestOwed > 0.004 && c.daysLate > 0)) behind++;
       for (const p of c.periods.concat(c.next ? [c.next] : [])) if (p.due.slice(0, 7) === ym) dueMonth += p.interest;
+      const today_ = c.periods.filter(p => p.due === M.asOf).reduce((s, p) => s + p.interest - p.paid, 0);
+      if (today_ > 0.004) { dueToday += today_; dueTodayN++; }
+      if (!c.closed && c.next && c.next.due > M.asOf && c.next.due <= week && c.next.interest - c.next.paid > 0.004) { dueWeek += c.next.interest - c.next.paid; dueWeekN++; }
+      if (c.interestOwed > 0.004 && c.daysLate > 0) { const g = ages[c.daysLate <= 30 ? 0 : c.daysLate <= 60 ? 1 : 2]; g.n++; g.amt += c.interestOwed; }
     }
-    for (const p of S.payments.values()) if (String(p.date).slice(0, 7) === ym) collected += Number(p.interest) || 0;
+    for (const p of S.payments.values()) {
+      const d = String(p.date);
+      if (d.slice(0, 7) === ym) collected += Number(p.interest) || 0;
+      if (d.slice(0, 4) === year) earnedYear += Number(p.interest) || 0;
+    }
     const held = [...S.titles.values()].filter(t => t.status !== 'Returned');
     const heldValue = held.reduce((s, t) => s + (Number(t.value) || 0), 0);
 
@@ -695,15 +858,17 @@ const Engine = (() => {
     for (const l of loans) {
       const c = M.calc.get(l.id); if (!c) continue;
       const b = S.borrowers.get(l.borrowerId) || {};
-      const base = { href: '#loan-' + l.id, name: b.name || 'Unknown borrower', no: loanNo(l), phone: b.phone, icon: 'clock', tone: 'bad' };
-      if (c.status === 'overdue') att.push({ ...base, icon: 'alert', sev: 4, text: `Matured ${fmtDate(c.maturity)}. ${money(c.outstanding)} principal outstanding.`, chip: chip(`${plural(Engine.daysBetween(c.maturity, M.asOf), 'day')} past maturity`, 'bad') });
-      if (!c.closed && c.interestOwed > 0.004) att.push({ ...base, tone: c.daysLate > 0 ? 'bad' : 'warn', sev: c.daysLate > 0 ? 3 : 2, text: `${money(c.interestOwed)} interest overdue since ${fmtDate(c.firstUnpaid && c.firstUnpaid.due)}.`, chip: c.daysLate > 0 ? chip(`${plural(c.daysLate, 'day')} overdue`, 'bad') : chip('Due today', 'warn') });
-      if (c.closed && c.interestOwed > 0.004) att.push({ ...base, tone: 'warn', sev: 2, text: `Principal repaid. ${money(c.interestOwed)} interest still outstanding.`, chip: chip('Interest outstanding', 'warn') });
+      const pr = latestPromise(M, l.id);
+      const pchip = pr && pr.state !== 'kept' && !c.closed ? promiseChip(pr.f, pr.state) : '';
+      const base = { loanId: l.id, b, no: loanNo(l), icon: 'clock', tone: 'bad', remind: true, pay: true };
+      if (c.status === 'overdue') att.push({ ...base, icon: 'alert', sev: 5, text: `Matured ${fmtDate(c.maturity)}. ${money(c.outstanding)} principal outstanding.`, chips: chip(`${plural(Engine.daysBetween(c.maturity, M.asOf), 'day')} past maturity`, 'bad') + (c.interestOwed > 0.004 ? '' : pchip), remind: c.interestOwed > 0.004 });
+      if (!c.closed && c.interestOwed > 0.004) att.push({ ...base, tone: c.daysLate > 0 ? 'bad' : 'warn', sev: pr && pr.state === 'broken' ? 4 : c.daysLate > 0 ? 3 : 2, text: `${money(c.interestOwed)} interest overdue since ${fmtDate(c.firstUnpaid && c.firstUnpaid.due)}.`, chips: (c.daysLate > 0 ? chip(`${plural(c.daysLate, 'day')} overdue`, 'bad') : chip('Due today', 'warn')) + pchip });
+      if (c.closed && c.interestOwed > 0.004) att.push({ ...base, tone: 'warn', sev: 2, text: `Principal repaid. ${money(c.interestOwed)} interest still outstanding.`, chips: chip('Interest outstanding', 'warn') });
     }
     for (const t of held) {
       if (!readyToReturn(t, M)) continue;
       const l = S.loans.get(t.loanId), b = S.borrowers.get(l.borrowerId) || {};
-      att.push({ href: '#loan-' + l.id, name: b.name || 'Unknown borrower', no: loanNo(l), phone: b.phone, icon: 'file-check', tone: 'accent', sev: 1, text: `Loan settled. Return title ${esc(t.titleNumber || '')}${t.keptAt ? ` (stored in ${esc(t.keptAt)})` : ''}.`, chip: chip('Ready to return', 'accent') });
+      att.push({ loanId: l.id, b, no: loanNo(l), icon: 'file-check', tone: 'accent', sev: 1, returnId: t.id, text: `Loan settled. Return title ${esc(t.titleNumber || '')}${t.keptAt ? ` (stored in ${esc(t.keptAt)})` : ''}.`, chips: chip('Ready to return', 'accent') });
     }
     att.sort((a, b) => b.sev - a.sev);
 
@@ -712,29 +877,42 @@ const Engine = (() => {
       .filter(x => x.c && !x.c.closed && x.c.next && x.c.next.due <= horizon && x.c.next.paid < x.c.next.interest - 0.004)
       .sort((a, b) => cmp(a.c.next.due, b.c.next.due));
     const upSum = up.reduce((s, x) => s + x.c.next.interest - x.c.next.paid, 0);
+    const [ty, tm, td] = M.asOf.split('-').map(Number);
+    const AGE = ['1–30 days late', '31–60 days late', '61+ days late'];
 
-    return `${exampleBanner()}
-      <div class="kpis" role="group" aria-label="Summary">
-        ${kpi('Outstanding principal', moneyShort(lent), plural(open, 'active loan'))}
-        ${kpi('Interest overdue', moneyShort(owed), behind ? `${plural(behind, 'loan')} in arrears` : 'All loans current', owed > 0.004 ? 'bad' : '')}
-        ${kpi(`Interest collected, ${MONTH[Number(ym.slice(5)) - 1]}`, moneyShort(collected), `of ${moneyShort(dueMonth)} due`)}
-        ${kpi('Collateral held', String(held.length), heldValue ? `Est. value ${moneyShort(heldValue)}` : plural(held.length, 'title'))}
-      </div>
+    return `${exampleBanner()}${backupBanner()}
+      <section>
+        <div class="sec-head"><h2>Today</h2><p class="today-date">${WEEKDAY[new Date(Date.UTC(ty, tm - 1, td)).getUTCDay()]}, ${fmtDate(M.asOf)}</p></div>
+        <div class="kpis" role="group" aria-label="Today">
+          ${kpi('Interest due today', moneyShort(dueToday), dueTodayN ? plural(dueTodayN, 'loan') : 'Nothing due today', dueToday > 0.004 ? 'warn' : '')}
+          ${kpi('Due in the next 7 days', moneyShort(dueWeek), dueWeekN ? plural(dueWeekN, 'loan') : 'Nothing due this week')}
+          ${kpi('Interest overdue', moneyShort(owed), behind ? `${plural(behind, 'loan')} in arrears` : 'All loans current', owed > 0.004 ? 'bad' : '')}
+          ${kpi(`Collected in ${MONTH[tm - 1]}`, moneyShort(collected), `of ${moneyShort(dueMonth)} due`)}
+        </div>
+        <div class="aging" role="group" aria-label="Overdue interest by days late">${ages.map((g, i) => `<a class="age a${i + 1} ${g.n ? '' : 'is-zero'}" href="#loans" data-act="loan-filter" data-v="behind"><span class="age-label">${AGE[i]}</span><span class="age-num">${money(g.amt)}</span><span class="age-sub">${g.n ? plural(g.n, 'loan') : 'None'}</span></a>`).join('')}</div>
+      </section>
       <section>
         <div class="sec-head"><h2>Action required</h2><p>${att.length ? plural(att.length, 'item') : ''}</p></div>
-        ${att.length ? `<div class="list">${att.map(a => `<a class="row stubbed" href="${a.href}"><div class="row-ico ${a.tone}">${ico(a.icon)}</div>
-          <div class="row-main"><div class="row-title">${esc(a.name)} <span class="loan-no">${a.no}</span></div><div class="row-sub">${a.text}${a.phone ? ` · ${esc(a.phone)}` : ''}</div><div class="row-chips">${a.chip}</div></div></a>`).join('')}</div>`
+        ${att.length ? `<div class="list">${att.map(actionRow).join('')}</div>`
         : '<div class="calm">No overdue payments or collateral to return.</div>'}
       </section>
       <section>
         <div class="sec-head"><h2>Upcoming interest (next 14 days)</h2><p>${up.length ? `${money(upSum)} expected` : ''}</p></div>
         ${up.length ? `<div class="list">${up.map(({ l, c, b }) => {
           const [, m, d] = c.next.due.split('-').map(Number);
-          return `<a class="row stubbed" href="#loan-${l.id}"><div class="stub" aria-hidden="true"><b>${d}</b><span>${MON[m - 1]}</span></div>
-            <div class="row-main"><div class="row-title">${esc((b && b.name) || 'Unknown borrower')} <span class="loan-no">${loanNo(l)}</span></div>
-            <div class="row-sub">Due ${fmtDate(c.next.due)} (${dayWord(Engine.daysBetween(M.asOf, c.next.due))})${b && b.phone ? ` · ${esc(b.phone)}` : ''}</div></div>
-            <div class="row-side"><div class="amt">${money(c.next.interest - c.next.paid)}</div><div class="row-sub">${pct(c.rate)} of ${moneyShort(c.next.balance)}</div></div></a>`;
+          return actionRow({ loanId: l.id, b, no: loanNo(l), remind: true, stub: `<div class="stub" aria-hidden="true"><b>${d}</b><span>${MON[m - 1]}</span></div>`,
+            text: `Due ${fmtDate(c.next.due)} (${dayWord(Engine.daysBetween(M.asOf, c.next.due))})`,
+            side: `<div class="row-side"><div class="amt">${money(c.next.interest - c.next.paid)}</div><div class="row-sub">${pct(c.rate)} of ${moneyShort(c.next.balance)}</div></div>` });
         }).join('')}</div>` : '<div class="calm">No interest is due in the next 14 days.</div>'}
+      </section>
+      <section>
+        <div class="sec-head"><h2>Portfolio</h2><p><a href="#reports">Monthly report</a></p></div>
+        <div class="kpis" role="group" aria-label="Portfolio">
+          ${kpi('Outstanding principal', moneyShort(lent), plural(open, 'active loan'))}
+          ${kpi(`Interest earned, ${year}`, moneyShort(earnedYear), 'Interest received this year')}
+          ${kpi('Collateral held', String(held.length), heldValue ? `Est. value ${moneyShort(heldValue)}` : plural(held.length, 'title'))}
+          ${kpi('Average loan', moneyShort(open ? lent / open : 0), 'Outstanding per active loan')}
+        </div>
       </section>`;
   }
 
@@ -839,7 +1017,7 @@ const Engine = (() => {
         <div class="head-actions w">
           ${!c.closed || c.interestOwed > 0.004 ? `<button class="btn primary" type="button" data-act="pay" data-loan="${l.id}">${ico('banknote')}Record payment</button>` : ''}
           ${!c.closed ? `<button class="btn" type="button" data-act="payoff" data-loan="${l.id}">${ico('check')}Settle loan</button>` : ''}
-          ${moreMenu('More loan actions', menuItem('edit-loan', l.id, 'Edit loan', 'pencil') + '<hr>' + menuItem('del-loan', l.id, 'Delete loan', 'trash', true))}
+          ${moreMenu('More loan actions', (reminderFacts(l, c) ? menuItem('remind', l.id, 'Send reminder', 'send') : '') + menuItem('add-fu', l.id, 'Add follow-up note', 'note') + menuItem('edit-loan', l.id, 'Edit loan', 'pencil') + '<hr>' + menuItem('del-loan', l.id, 'Delete loan', 'trash', true))}
         </div>
       </div>
       <dl class="facts">
@@ -849,6 +1027,7 @@ const Engine = (() => {
         ${fact('Interest rate', pct(c.rate), 'Per month, on outstanding principal')}
       </dl>
       ${loanCallout(c, q)}
+      ${fuSection(M, l, c)}
       <section>
         <div class="sec-head"><h2>Collateral</h2><button class="btn small w" type="button" data-act="add-title" data-loan="${l.id}">${ico('plus')}Add collateral</button></div>
         ${titles.length ? `<div class="stack">${titles.map(t => titleCard(t, M, false)).join('')}</div>` : '<div class="calm">No collateral recorded for this loan.</div>'}
@@ -866,6 +1045,25 @@ const Engine = (() => {
         </table></div>
       </section>
       ${l.notes ? `<section><h2>Notes</h2><p class="notes">${esc(l.notes)}</p></section>` : ''}`;
+  }
+
+  function fuSection(M, l, c) {
+    const list = (M.fus.get(l.id) || []).slice().sort(fuSort);
+    if (!list.length && c.closed) return '';
+    const pays = M.pays.get(l.id) || [];
+    const b = S.borrowers.get(l.borrowerId) || {};
+    const num = telNum(b.phone);
+    return `<section>
+      <div class="sec-head"><h2>Follow-ups</h2><div class="btns w">${num ? `<a class="btn small" href="tel:${esc(num)}">${ico('phone')}Call</a>` : ''}${reminderFacts(l, c) ? `<button class="btn small" type="button" data-act="remind" data-loan="${l.id}">${ico('send')}Remind</button>` : ''}<button class="btn small" type="button" data-act="add-fu" data-loan="${l.id}">${ico('plus')}Add follow-up</button></div></div>
+      ${list.length ? `<div class="list">${list.map(f => {
+        const st = promiseState(f, pays, M.asOf);
+        return `<div class="row"><div class="row-main">
+            <div class="row-title">${fmtDate(f.date)} · <span class="fu-kind">${esc(FU_KIND[f.kind] || 'Note')}</span></div>
+            ${f.note ? `<div class="row-sub">${esc(f.note)}</div>` : ''}
+            ${st ? `<div class="row-chips">${promiseChip(f, st)}</div>` : ''}</div>
+          <div class="row-side pay-side">${dotsMenu('Follow-up actions', menuItem('edit-fu', f.id, 'Edit follow-up', 'pencil') + '<hr>' + menuItem('del-fu', f.id, 'Delete follow-up', 'trash', true))}</div></div>`;
+      }).join('')}</div>` : `<div class="calm">No calls, visits or promises noted yet.${num ? ` Phone: ${esc(b.phone)}.` : ''}</div>`}
+    </section>`;
   }
 
   function photoStrip(t) {
@@ -1004,7 +1202,7 @@ const Engine = (() => {
         <div class="row-sub">${what}${p.method ? ' · ' + esc(p.method) : ''}${p.notes ? ' · ' + esc(p.notes) : ''}</div>
       </div>
       <div class="row-side pay-side"><div class="amt">${money(i + pr)}</div>
-        ${dotsMenu('Payment actions', menuItem('edit-pay', p.id, 'Edit payment', 'pencil') + '<hr>' + menuItem('del-pay', p.id, 'Delete payment', 'trash', true))}
+        ${dotsMenu('Payment actions', menuItem('receipt', p.id, 'Receipt', 'receipt') + menuItem('edit-pay', p.id, 'Edit payment', 'pencil') + '<hr>' + menuItem('del-pay', p.id, 'Delete payment', 'trash', true))}
       </div></div>`;
   }
 
@@ -1012,18 +1210,83 @@ const Engine = (() => {
     const pays = [...S.payments.values()].filter(p => Engine.isDate(p.date)).sort((a, b) => cmp(b.date, a.date) || cmp(b.createdAt, a.createdAt));
     const months = [...new Set(pays.map(p => p.date.slice(0, 7)))];
     const sel = months.includes(S.ui.payMonth) ? S.ui.payMonth : 'all';
-    const shown = sel === 'all' ? pays : pays.filter(p => p.date.startsWith(sel));
+    const q = S.ui.payQ.trim().toLowerCase();
+    const text = p => { const l = S.loans.get(p.loanId); return [l && nameOf(l.borrowerId), l && loanNo(l), p.method, p.notes, String((Number(p.interest) || 0) + (Number(p.principal) || 0))].join(' ').toLowerCase(); };
+    const shown = (sel === 'all' ? pays : pays.filter(p => p.date.startsWith(sel))).filter(p => !q || text(p).includes(q));
     const sumI = shown.reduce((s, p) => s + (Number(p.interest) || 0), 0), sumP = shown.reduce((s, p) => s + (Number(p.principal) || 0), 0);
     const groups = groupBy(shown, p => p.date.slice(0, 7));
     return `<div class="page-head"><div><h1>Payments</h1><p class="lede">${plural(shown.length, 'payment')} · interest ${money(sumI)} · principal ${money(sumP)}</p></div>
         <button class="btn primary w" type="button" data-act="pay">${ico('banknote')}Record payment</button></div>
       <div class="toolbar"><div class="field"><label for="pay-month">Period</label><select id="pay-month">
-        <option value="all" ${sel === 'all' ? 'selected' : ''}>All periods</option>${months.map(m => `<option value="${m}" ${m === sel ? 'selected' : ''}>${fmtMonth(m)}</option>`).join('')}</select></div></div>
+        <option value="all" ${sel === 'all' ? 'selected' : ''}>All periods</option>${months.map(m => `<option value="${m}" ${m === sel ? 'selected' : ''}>${fmtMonth(m)}</option>`).join('')}</select></div>
+        <input class="search" id="pay-q" type="search" placeholder="Search by borrower, loan, method or amount" aria-label="Search payments" value="${esc(S.ui.payQ)}"></div>
       ${shown.length ? [...groups.entries()].map(([m, list]) => {
         const i = list.reduce((s, p) => s + (Number(p.interest) || 0), 0), pr = list.reduce((s, p) => s + (Number(p.principal) || 0), 0);
         return `<section><div class="month-head"><h2>${fmtMonth(m)}</h2><span>Interest ${money(i)}${pr ? ` · principal ${money(pr)}` : ''}</span></div>
           <div class="list">${list.map(p => payRow(p, true)).join('')}</div></section>`;
-      }).join('') : '<div class="calm">No payments recorded.</div>'}`;
+      }).join('') : `<div class="calm">${pays.length ? 'No payments match your search.' : 'No payments recorded.'}</div>`}`;
+  }
+
+  // Month by month over the last 12 months: interest due and collected, principal out and back.
+  function reportRows(M, n = 12) {
+    const [y0, m0] = M.asOf.split('-').map(Number);
+    const months = [];
+    for (let k = n - 1; k >= 0; k--) { const t = (y0 * 12 + m0 - 1) - k; months.push(`${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`); }
+    const loans = [...S.loans.values()];
+    const pays = [...S.payments.values()].filter(p => Engine.isDate(p.date));
+    return months.map(ym => {
+      const first = ym + '-01', last = Engine.addDays(Engine.addMonths(first, 1), -1);
+      let due = 0, got = 0, lent = 0, back = 0, outStart = 0, outEnd = 0;
+      for (const l of loans) {
+        const c = M.calc.get(l.id); if (!c || !c.valid) continue;
+        for (const p of c.periods.concat(c.next ? [c.next] : [])) if (p.due.slice(0, 7) === ym) due += p.interest;
+        if (l.startDate.slice(0, 7) === ym) lent += c.principal;
+        const own = M.pays.get(l.id) || [];
+        const repaidBy = d => own.filter(p => Engine.isDate(p.date) && p.date <= d).reduce((s, p) => s + (Number(p.principal) || 0), 0);
+        if (l.startDate < first) outStart += Math.max(0, c.principal - repaidBy(Engine.addDays(first, -1)));
+        if (l.startDate <= last) outEnd += Math.max(0, c.principal - repaidBy(last));
+      }
+      for (const p of pays) if (p.date.slice(0, 7) === ym) { got += Number(p.interest) || 0; back += Number(p.principal) || 0; }
+      return { ym, due: Engine.round2(due), got: Engine.round2(got), lent, back, outStart, outEnd, yld: outStart > 0 ? got / outStart : null };
+    });
+  }
+
+  function viewReports(M) {
+    if (!S.loans.size) return `<div class="page-head"><div><h1>Reports</h1></div></div><div class="calm">No loans yet. The monthly report fills in as you record loans and payments.</div>`;
+    const rows = reportRows(M);
+    const sum = k => rows.reduce((s, r) => s + r[k], 0);
+    const year = M.asOf.slice(0, 4);
+    const earnedYear = [...S.payments.values()].filter(p => String(p.date).slice(0, 4) === year).reduce((s, p) => s + (Number(p.interest) || 0), 0);
+    const ylds = rows.filter(r => r.yld !== null);
+    const avgYld = ylds.length ? ylds.reduce((s, r) => s + r.yld, 0) / ylds.length : 0;
+    const due = sum('due'), got = sum('got');
+    const max = Math.max(1, ...rows.map(r => Math.max(r.due, r.got)));
+    const h = v => `${Math.max(v > 0 ? 1.5 : 0, (v / max) * 100).toFixed(1)}%`;
+    const short = ym => MON[Number(ym.slice(5)) - 1];
+    return `<div class="page-head"><div><h1>Reports</h1><p class="lede">The last 12 months, ${fmtMonth(rows[0].ym)} to ${fmtMonth(rows[rows.length - 1].ym)}.</p></div>
+        <button class="btn w" type="button" data-act="export" ${S.downloads ? '' : 'disabled'}>${ico('download')}Export to Excel</button></div>
+      <div class="kpis" role="group" aria-label="Report summary">
+        ${kpi('Interest earned, 12 months', moneyShort(got), `${moneyShort(got / 12)} a month on average`)}
+        ${kpi(`Interest earned, ${year}`, moneyShort(earnedYear), 'Since 1 January')}
+        ${kpi('Collection rate', due > 0 ? pct0(got / due) : '—', `${moneyShort(got)} collected of ${moneyShort(due)} due`)}
+        ${kpi('Average monthly yield', pct(avgYld), 'Interest received ÷ principal out')}
+      </div>
+      <section>
+        <div class="sec-head"><h2>Interest due and collected</h2><p>Late payments count in the month they arrive.</p></div>
+        <figure class="chart" style="margin:0" aria-label="Interest due and collected by month">
+          <div class="legend"><span><i class="k-due"></i>Due</span><span><i class="k-got"></i>Collected</span></div>
+          <div class="cols">${rows.map(r => `<div class="col" title="${fmtMonth(r.ym)}: due ${money(r.due)}, collected ${money(r.got)}"><span class="due" style="height:${h(r.due)}"></span><span class="got" style="height:${h(r.got)}"></span></div>`).join('')}</div>
+          <div class="col-labels" aria-hidden="true">${rows.map(r => `<span>${short(r.ym)}</span>`).join('')}</div>
+        </figure>
+      </section>
+      <section>
+        <div class="sec-head"><h2>Month by month</h2></div>
+        <div class="table-wrap"><table class="report-table">
+          <thead><tr><th>Month</th><th class="num">Interest due</th><th class="num">Collected</th><th class="num">Principal lent</th><th class="num">Principal repaid</th><th class="num">Outstanding at month end</th><th class="num">Yield</th></tr></thead>
+          <tbody>${rows.slice().reverse().map(r => `<tr><td>${fmtMonth(r.ym)}</td><td class="num">${money(r.due)}</td><td class="num">${money(r.got)}</td><td class="num">${r.lent ? money(r.lent) : '—'}</td><td class="num">${r.back ? money(r.back) : '—'}</td><td class="num">${money(r.outEnd)}</td><td class="num">${r.yld === null ? '—' : pct(r.yld)}</td></tr>`).join('')}</tbody>
+          <tfoot><tr><td>12 months</td><td class="num">${money(due)}</td><td class="num">${money(got)}</td><td class="num">${money(sum('lent'))}</td><td class="num">${money(sum('back'))}</td><td class="num">${money(rows[rows.length - 1].outEnd)}</td><td class="num">${pct(avgYld)}</td></tr></tfoot>
+        </table></div>
+      </section>`;
   }
 
   function viewMore() {
@@ -1046,6 +1309,29 @@ const Engine = (() => {
         <p class="form-error" role="alert" hidden></p>
         <div class="btns w"><button class="btn primary" type="submit">Save settings</button></div>
       </form>
+      <form class="card" id="biz-form" novalidate>
+        <h2>Business details</h2>
+        <p class="lede">Shown at the top of receipts and used as {lender} in reminder messages.</p>
+        <div class="grid2">
+          ${field('s-biz', 'Business name', `<input id="s-biz" name="businessName" autocomplete="off" value="${esc(st.businessName)}" placeholder="e.g. Sok Lending">`)}
+          ${field('s-bizphone', 'Business phone', `<input id="s-bizphone" name="businessPhone" type="tel" autocomplete="off" value="${esc(st.businessPhone)}">`)}
+        </div>
+        <p class="form-error" role="alert" hidden></p>
+        <div class="btns w"><button class="btn primary" type="submit">Save details</button></div>
+      </form>
+      <form class="card" id="tpl-form" novalidate>
+        <h2>Reminder messages</h2>
+        <p class="lede">Words in braces are filled in for each borrower: {name}, {loan}, {amount}, {due}, {days} (days late) and {lender}. Clear a box to go back to the standard wording.</p>
+        <fieldset><legend>Language to start with</legend>
+          <div class="seg"><label><input type="radio" name="reminderLang" value="km" ${st.reminderLang !== 'en' ? 'checked' : ''}>ខ្មែរ Khmer</label><label><input type="radio" name="reminderLang" value="en" ${st.reminderLang === 'en' ? 'checked' : ''}>English</label></div>
+        </fieldset>
+        ${field('s-kmlate', 'Khmer, interest overdue', `<textarea id="s-kmlate" name="tplKmLate" rows="3">${esc(tplText('tplKmLate'))}</textarea>`)}
+        ${field('s-kmdue', 'Khmer, interest coming due', `<textarea id="s-kmdue" name="tplKmDue" rows="3">${esc(tplText('tplKmDue'))}</textarea>`)}
+        ${field('s-enlate', 'English, interest overdue', `<textarea id="s-enlate" name="tplEnLate" rows="3">${esc(tplText('tplEnLate'))}</textarea>`)}
+        ${field('s-endue', 'English, interest coming due', `<textarea id="s-endue" name="tplEnDue" rows="3">${esc(tplText('tplEnDue'))}</textarea>`)}
+        <p class="form-error" role="alert" hidden></p>
+        <div class="btns w"><button class="btn primary" type="submit">Save messages</button></div>
+      </form>
       <section class="card">
         <h2>How interest is calculated</h2>
         <ul class="rules">
@@ -1058,7 +1344,7 @@ const Engine = (() => {
       </section>
       <section class="card">
         <h2>Export data</h2>
-        <p class="lede">Download all loans, payments, borrowers and collateral as an Excel workbook.</p>
+        <p class="lede">Download all loans, payments, borrowers, collateral, follow-ups and the monthly report as an Excel workbook. Keep a copy each month as a backup.${S.settings.lastExportAt ? ` Last export: ${fmtDate(String(S.settings.lastExportAt).slice(0, 10))}.` : ''}</p>
         <div class="btns"><button class="btn" type="button" data-act="export" ${S.downloads ? '' : 'disabled'}>${ico('download')}Export to Excel</button></div>
         ${S.downloads ? '' : '<p class="hint">Export is available when this page is open in Claude.</p>'}
       </section>
@@ -1069,7 +1355,7 @@ const Engine = (() => {
   }
 
   // ---------- rendering ----------
-  const VIEWS = { home: viewHome, loans: viewLoans, loan: viewLoan, titles: viewTitles, borrowers: viewBorrowers, borrower: viewBorrower, payments: viewPayments, more: viewMore };
+  const VIEWS = { home: viewHome, loans: viewLoans, loan: viewLoan, titles: viewTitles, borrowers: viewBorrowers, borrower: viewBorrower, payments: viewPayments, reports: viewReports, more: viewMore };
   function route() {
     const h = decodeURIComponent(location.hash.replace(/^#/, ''));
     const m = h.match(/^(loan|borrower)-([A-Za-z0-9_-]+)$/);
@@ -1353,7 +1639,7 @@ const Engine = (() => {
     const fmtIn = n => (Number.isFinite(n) && n > 0 ? String(Engine.round2(n)) : '');
     openSheet(sheetShell(isNew ? (payoff ? 'Settle loan' : 'Record payment') : 'Edit payment', `
       ${field('p-loan', 'Loan', `<select id="p-loan" name="loanId"><option value="" disabled ${sel ? '' : 'selected'}>Select loan</option>
-        ${choices.map(({ l, c }) => `<option value="${l.id}" ${l.id === sel ? 'selected' : ''}>${esc(nameOf(l.borrowerId))} · ${loanNo(l)} · ${c.closed ? 'settled' : money(c.outstanding) + ' outstanding'}</option>`).join('')}</select>`, '', true)}
+        ${choices.map(({ l, c }) => `<option value="${l.id}" ${l.id === sel ? 'selected' : ''}>${esc(nameOf(l.borrowerId))} · ${loanNo(l)}${c.closed ? ' · settled' : ''}</option>`).join('')}</select>`, '', true)}
       ${field('p-date', 'Payment date', `<input id="p-date" name="date" type="date" value="${esc(P0.date || today())}">`, '', true)}
       <div class="infobox" id="p-info" aria-live="polite"></div>
       <div class="quick" id="p-quick"></div>
@@ -1365,7 +1651,8 @@ const Engine = (() => {
         ${field('p-method', 'Payment method', `<input id="p-method" name="method" list="p-methods" autocomplete="off" value="${esc(P0.method ?? 'Cash')}"><datalist id="p-methods"><option value="Cash"><option value="Bank transfer"><option value="ABA"><option value="Wing"><option value="Other"></datalist>`)}
         ${field('p-notes', 'Reference / note', `<input id="p-notes" name="notes" autocomplete="off" value="${esc(P0.notes)}">`)}
       </div>
-      <div class="infobox" id="p-sum" aria-live="polite"></div>`, 'Save payment'), {
+      <div class="infobox" id="p-sum" aria-live="polite"></div>
+      ${isNew ? '<label class="check"><input type="checkbox" id="p-receipt" name="showReceipt" checked><span>Show a receipt after saving<small>To send to the borrower by Telegram or keep as an image.</small></span></label>' : ''}`, 'Save payment'), {
       onMount: form => {
         const el = id => form.querySelector('#' + id);
         let info = null;
@@ -1439,8 +1726,10 @@ const Engine = (() => {
         const now = new Date().toISOString();
         const doc = { loanId, date, interest: i, principal: p, method: fv(form, 'method'), notes: fv(form, 'notes'), updatedAt: now };
         const wasClosed = info ? info.c.closed : false;
-        if (isNew) await put('payments/' + newId('p'), { ...doc, createdAt: now });
-        else await patch('payments/' + P0.id, doc);
+        const pid = isNew ? newId('p') : P0.id;
+        if (isNew) await put('payments/' + pid, { ...doc, createdAt: now });
+        else await patch('payments/' + pid, doc);
+        if (isNew && form.elements.namedItem('showReceipt') && form.elements.namedItem('showReceipt').checked) setTimeout(() => receiptSheet({ ...doc, createdAt: now, id: pid }), 0);
         const others = [...S.payments.values()].filter(x => x.loanId === loanId && x.id !== P0.id);
         const after = Engine.computeLoan(l, others.concat([doc]), today(), S.settings.partialMonth);
         if (after.closed && !wasClosed) {
@@ -1505,6 +1794,204 @@ const Engine = (() => {
     });
   }
 
+  // ---------- follow-ups ----------
+  function followupForm({ fu, loanId } = {}) {
+    const isNew = !fu;
+    const F = fu || {};
+    const l = S.loans.get(F.loanId || loanId);
+    if (!l) return;
+    openSheet(sheetShell(isNew ? 'Add follow-up' : 'Edit follow-up', `
+      <div class="infobox"><span><b>${esc(nameOf(l.borrowerId))}</b> · ${loanNo(l)}${(S.borrowers.get(l.borrowerId) || {}).phone ? ` · ${esc(S.borrowers.get(l.borrowerId).phone)}` : ''}</span></div>
+      <div class="grid2">
+        ${field('f-date', 'Date', `<input id="f-date" name="date" type="date" value="${esc(F.date || today())}">`, '', true)}
+        ${field('f-kind', 'Type', `<select id="f-kind" name="kind">${Object.entries(FU_KIND).map(([k, v]) => `<option value="${k}" ${k === (F.kind || 'call') ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}
+      </div>
+      ${field('f-note', 'What was said', `<textarea id="f-note" name="note" rows="3" placeholder="e.g. Will pay after the harvest sale">${esc(F.note)}</textarea>`)}
+      <fieldset><legend>Promise to pay</legend>
+        <p class="hint">Optional. The dashboard flags the loan if the promised amount has not arrived by this date.</p>
+        <div class="grid2">
+          ${field('f-pdate', 'Promised date', `<input id="f-pdate" name="promiseDate" type="date" value="${esc(F.promiseDate || '')}">`)}
+          ${field('f-pamt', 'Promised amount', moneyIn('f-pamt', 'promiseAmount', F.promiseAmount || ''))}
+        </div>
+      </fieldset>`, isNew ? 'Save follow-up' : 'Save changes'), {
+      onSubmit: async form => {
+        const date = fv(form, 'date'), pdate = fv(form, 'promiseDate');
+        if (!Engine.isDate(date)) throw new UserError('Enter the date of the call, visit or message.', 'f-date');
+        const amt = amountOrNull(fv(form, 'promiseAmount'), 'Promised amount', 'f-pamt');
+        if (amt && !Engine.isDate(pdate)) throw new UserError('Enter the date they promised to pay by.', 'f-pdate');
+        if (Engine.isDate(pdate) && pdate < date) throw new UserError('The promised date can’t be before the follow-up date.', 'f-pdate');
+        const now = new Date().toISOString();
+        const kind = FU_KIND[fv(form, 'kind')] ? fv(form, 'kind') : 'note';
+        const data = { loanId: l.id, date, kind, note: fv(form, 'note'), promiseDate: Engine.isDate(pdate) ? pdate : '', promiseAmount: amt || 0, updatedAt: now };
+        if (isNew) await put('followups/' + newId('f'), { ...data, createdAt: now });
+        else await patch('followups/' + F.id, data);
+        toast(isNew ? 'Follow-up saved' : 'Follow-up updated');
+      },
+    });
+  }
+  async function deleteFollowup(id) {
+    const f = S.followups.get(id); if (!f) return;
+    if (!await ask({ title: 'Delete this follow-up?', body: `${esc(FU_KIND[f.kind] || 'Note')} on ${fmtDate(f.date)}${f.note ? `: “${esc(f.note)}”` : ''}.`, ok: 'Delete follow-up' })) return;
+    await guarded(async () => { await drop('followups/' + id); toast('Follow-up deleted'); });
+  }
+
+  // ---------- reminders ----------
+  async function copyText(text, area) {
+    try { await navigator.clipboard.writeText(text); return true; }
+    catch (e) {
+      try { if (area) { area.focus(); area.select(); return document.execCommand('copy'); } } catch (_) { /* no clipboard */ }
+      return false;
+    }
+  }
+  function reminderSheet(loanId) {
+    const l = S.loans.get(loanId); if (!l) return;
+    const b = S.borrowers.get(l.borrowerId) || {};
+    const lang0 = S.settings.reminderLang === 'en' ? 'en' : 'km';
+    const handle = tgHandle(b), num = telNum(b.phone);
+    if (!reminderText(l, lang0)) { toast('Nothing is due on this loan.'); return; }
+    openSheet(sheetShell('Send reminder', `
+      <div class="infobox"><span><b>${esc(b.name || 'Unknown borrower')}</b> · ${loanNo(l)}</span><span>${[b.phone && 'Phone ' + esc(b.phone), b.phone2 && esc(b.phone2)].filter(Boolean).join(' · ') || 'No phone number saved'}</span></div>
+      <div class="seg" role="radiogroup" aria-label="Message language"><label><input type="radio" name="lang" value="km" ${lang0 === 'km' ? 'checked' : ''}>ខ្មែរ Khmer</label><label><input type="radio" name="lang" value="en" ${lang0 === 'en' ? 'checked' : ''}>English</label></div>
+      ${field('m-text', 'Message', `<textarea id="m-text" class="msg-box" name="text" rows="6">${esc(reminderText(l, lang0))}</textarea>`, 'You can change the words before sending.')}
+      <div class="send-btns">
+        <button class="btn primary" type="button" id="m-copy">${ico('copy')}Copy message</button>
+        <a class="btn" id="m-tg" href="#" target="_blank" rel="noopener">${ico('send')}Share to Telegram</a>
+        ${handle ? `<a class="btn" id="m-chat" href="https://t.me/${esc(handle)}" target="_blank" rel="noopener">Open chat @${esc(handle)}</a>` : ''}
+        ${num ? `<a class="btn" id="m-sms" href="#">SMS ${esc(b.phone)}</a>` : ''}
+      </div>
+      <p class="hint">Copying or opening a link adds “Reminder sent” to this loan’s follow-ups. If a link doesn’t open on your device, copy the message and paste it into Telegram or Messages.</p>`, 'Done'), {
+      onMount: form => {
+        const area = form.querySelector('#m-text');
+        const stop = e => e.stopPropagation();
+        area.addEventListener('input', stop);
+        let logged = false;
+        const log = async how => {
+          if (logged) return; logged = true;
+          try { const now = new Date().toISOString(); await put('followups/' + newId('f'), { loanId: l.id, date: today(), kind: 'reminder', note: how, promiseDate: '', promiseAmount: 0, createdAt: now, updatedAt: now }); } catch (e) { console.error(e); logged = false; }
+        };
+        const links = () => {
+          const t = area.value;
+          form.querySelector('#m-tg').href = `https://t.me/share/url?url=${encodeURIComponent(t)}`;
+          const sms = form.querySelector('#m-sms'); if (sms) sms.href = `sms:${num}?body=${encodeURIComponent(t)}`;
+        };
+        area.addEventListener('input', links);
+        form.querySelectorAll('input[name="lang"]').forEach(r => { r.addEventListener('input', stop); r.addEventListener('change', () => { area.value = reminderText(l, r.value); links(); }); });
+        form.querySelector('#m-copy').addEventListener('click', async () => {
+          const ok = await copyText(area.value, area);
+          toast(ok ? 'Message copied. Paste it into Telegram or Messages.' : 'Couldn’t copy. Select the text and copy it yourself.');
+          if (ok) log('Message copied to send');
+        });
+        form.querySelector('#m-tg').addEventListener('click', () => log('Shared to Telegram'));
+        const chat = form.querySelector('#m-chat'); if (chat) chat.addEventListener('click', () => log(`Telegram chat @${handle}`));
+        const sms = form.querySelector('#m-sms'); if (sms) sms.addEventListener('click', () => log('SMS'));
+        links();
+      },
+      onSubmit: async () => {},
+    });
+  }
+
+  // ---------- receipts ----------
+  const RL = {
+    title: ['Payment receipt', 'បង្កាន់ដៃទទួលប្រាក់'], date: ['Date', 'កាលបរិច្ឆេទ'], borrower: ['Borrower', 'អ្នកខ្ចី'], loan: ['Loan', 'កម្ចី'],
+    interest: ['Interest', 'ការប្រាក់'], principal: ['Principal repaid', 'ប្រាក់ដើមបានសង'], total: ['Total received', 'សរុបបានទទួល'], method: ['Method', 'វិធីបង់'],
+    left: ['Principal still owed', 'ប្រាក់ដើមនៅជំពាក់'], overdue: ['Interest still overdue', 'ការប្រាក់ហួសកំណត់'], next: ['Next interest due', 'ការប្រាក់ត្រូវបង់បន្ទាប់'], thanks: ['Thank you', 'សូមអរគុណ'],
+  };
+  function receiptData(p) {
+    const l = S.loans.get(p.loanId); if (!l) return null;
+    const b = S.borrowers.get(l.borrowerId) || {};
+    const key = x => `${x.date}|${x.createdAt || ''}|${x.id || ''}`;
+    const others = [...S.payments.values()].filter(x => x.loanId === l.id && x.id !== p.id && Engine.isDate(x.date));
+    const before = others.filter(x => key(x) < key(p));
+    const rule = S.settings.partialMonth;
+    const c0 = Engine.computeLoan(l, before, p.date, rule), c1 = Engine.computeLoan(l, before.concat([p]), p.date, rule);
+    const all0 = c0.periods.concat(c0.next ? [c0.next] : []), all1 = c1.periods.concat(c1.next ? [c1.next] : []);
+    const covered = all1.filter(q => { const o = all0.find(x => x.n === q.n); return q.paid - (o ? o.paid : 0) > 0.004; })
+      .map(q => { const o = all0.find(x => x.n === q.n); const part = q.paid < q.interest - 0.004 || (o && o.paid > 0.004); return `${fmtDate(q.start)} – ${fmtDate(q.due)}${part ? ' (part)' : ''}`; });
+    const now = c1; // the loan as it stood right after this payment
+    const allPays = [...S.payments.values()].filter(x => x.id !== p.id).concat([p]).sort((a, b2) => cmp(a.createdAt, b2.createdAt) || cmp(a.date, b2.date) || cmp(a.id, b2.id));
+    const no = 'R-' + String(allPays.findIndex(x => x.id === p.id) + 1).padStart(4, '0');
+    const i = Number(p.interest) || 0, pr = Number(p.principal) || 0;
+    return { no, p, l, b, i, pr, total: i + pr, covered, left: now.outstanding, closed: now.closed, overdue: Math.max(0, now.interestOwed), next: !now.closed && now.next ? now.next : null };
+  }
+  function receiptLines(R) {
+    const rows = [[RL.date, fmtDate(R.p.date)], [RL.borrower, plainName(R.b.name) || '—'], [RL.loan, loanNo(R.l)]];
+    if (R.i) rows.push([RL.interest, money(R.i), R.covered.join(', ')]);
+    if (R.pr) rows.push([RL.principal, money(R.pr)]);
+    rows.push([RL.total, money(R.total), '', true]);
+    if (R.p.method) rows.push([RL.method, R.p.method]);
+    rows.push([RL.left, R.closed ? 'Loan settled' : money(R.left)]);
+    if (R.overdue > 0.004) rows.push([RL.overdue, money(R.overdue)]);
+    if (R.next) rows.push([RL.next, `${money(R.next.interest - R.next.paid)}`, fmtDate(R.next.due)]);
+    return rows;
+  }
+  function receiptPlain(R) {
+    const head = [S.settings.businessName, S.settings.businessPhone].filter(Boolean).join(' · ');
+    return [head, `${RL.title[0]} / ${RL.title[1]} ${R.no}`, ''].filter((x, k) => x || k === 2)
+      .concat(receiptLines(R).map(([lb, v, sub]) => `${lb[0]} / ${lb[1]}: ${v}${sub ? ` (${sub})` : ''}`), ['', `${RL.thanks[0]} / ${RL.thanks[1]}`]).join('\n');
+  }
+  async function receiptPng(R) {
+    const F = '"IBM Plex Sans", "Noto Sans Khmer", system-ui, sans-serif';
+    try { await Promise.all(['600 20px "IBM Plex Sans"', '400 14px "Noto Sans Khmer"'].map(f => document.fonts.load(f, 'ការប្រាក់ Aa'))); } catch (e) { /* system fonts */ }
+    const rows = receiptLines(R), W = 720, pad = 44, scale = 2;
+    const heights = rows.map(r => (r[3] ? 66 : r[2] ? 62 : 46));
+    const H = 210 + heights.reduce((s, h) => s + h, 0) + 70;
+    const cv = document.createElement('canvas'); cv.width = W * scale; cv.height = H * scale;
+    const g = cv.getContext('2d'); g.scale(scale, scale);
+    g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#2E45B8'; g.fillRect(0, 0, W, 8);
+    let y = 58;
+    g.fillStyle = '#14201C'; g.font = `700 26px ${F}`; g.fillText(S.settings.businessName || 'KamChey', pad, y);
+    g.font = `400 15px ${F}`; g.fillStyle = '#56655F';
+    if (S.settings.businessPhone) g.fillText(S.settings.businessPhone, pad, y + 24);
+    g.textAlign = 'right'; g.fillStyle = '#14201C'; g.font = `600 18px ${F}`; g.fillText(R.no, W - pad, y);
+    g.textAlign = 'left'; y += 72;
+    g.fillStyle = '#14201C'; g.font = `700 22px ${F}`; g.fillText(RL.title[0], pad, y);
+    const tw = g.measureText(RL.title[0]).width;
+    g.font = `400 17px ${F}`; g.fillStyle = '#56655F'; g.fillText(RL.title[1], pad + tw + 14, y);
+    y += 22; g.strokeStyle = '#D6DEDA'; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(pad, y); g.lineTo(W - pad, y); g.stroke(); g.setLineDash([]);
+    y += 34;
+    rows.forEach((r, k) => {
+      const [lb, v, sub, strong] = r;
+      if (strong) { g.fillStyle = '#E4E8FA'; g.fillRect(pad - 14, y - 24, W - 2 * pad + 28, 54); }
+      g.textAlign = 'left'; g.fillStyle = '#14201C'; g.font = `${strong ? 700 : 500} 16px ${F}`; g.fillText(lb[0], pad, y);
+      g.fillStyle = '#56655F'; g.font = `400 13px ${F}`; g.fillText(lb[1], pad, y + 18);
+      g.textAlign = 'right'; g.fillStyle = strong ? '#2E45B8' : '#14201C'; g.font = `${strong ? 700 : 600} ${strong ? 20 : 16}px ${F}`; g.fillText(v, W - pad, y);
+      if (sub) { g.fillStyle = '#56655F'; g.font = `400 13px ${F}`; g.fillText(sub.length > 60 ? sub.slice(0, 58) + '…' : sub, W - pad, y + 20); }
+      y += heights[k];
+    });
+    g.textAlign = 'center'; g.fillStyle = '#56655F'; g.font = `500 15px ${F}`; g.fillText(`${RL.thanks[0]} · ${RL.thanks[1]}`, W / 2, H - 40);
+    return await new Promise((res, rej) => cv.toBlob(bl => (bl ? res(bl) : rej(new Error('encode failed'))), 'image/png'));
+  }
+  function receiptSheet(p) {
+    const R = p && receiptData(p);
+    if (!R) return;
+    const text = receiptPlain(R);
+    const biz = [S.settings.businessName, S.settings.businessPhone].filter(Boolean).map(esc).join(' · ');
+    openSheet(sheetShell(`Receipt ${R.no}`, `
+      <div class="receipt" id="rc-card">
+        <div class="receipt-head"><b>${RL.title[0]} · ${RL.title[1]}</b><span class="mono">${R.no}</span>${biz ? `<span style="flex-basis:100%;color:var(--muted)">${biz}</span>` : ''}</div>
+        <dl>${receiptLines(R).map(([lb, v, sub, strong]) => `<div class="${strong ? 'total' : ''}"><dt>${lb[0]}<small>${lb[1]}</small></dt><dd>${esc(v)}${sub ? `<small>${esc(sub)}</small>` : ''}</dd></div>`).join('')}</dl>
+      </div>
+      ${S.settings.businessName ? '' : '<p class="hint">Add your business name in Settings to show it at the top of receipts.</p>'}
+      <div class="send-btns">
+        <button class="btn primary" type="button" id="rc-img" ${S.downloads ? '' : 'disabled'}>${ico('download')}Save as image</button>
+        <button class="btn" type="button" id="rc-copy">${ico('copy')}Copy text</button>
+        <a class="btn" id="rc-tg" href="https://t.me/share/url?url=${encodeURIComponent(text)}" target="_blank" rel="noopener">${ico('send')}Share to Telegram</a>
+      </div>
+      <p class="hint">Save the image, then send it from your photos or files in Telegram. Share to Telegram sends the receipt as text.</p>`, 'Done'), {
+      onMount: form => {
+        form.querySelector('#rc-copy').addEventListener('click', async () => toast(await copyText(text) ? 'Receipt copied' : 'Couldn’t copy the receipt.'));
+        form.querySelector('#rc-img').addEventListener('click', async e => {
+          const btn = e.currentTarget; btn.disabled = true;
+          try { const blob = await receiptPng(R); await S.downloads.save({ filename: `receipt-${R.no}-${R.p.date}.png`, data: blob }); toast('Receipt image saved'); }
+          catch (ex) { console.error(ex); if (!(ex && ex.code === 'declined')) toast('The image couldn’t be saved. Try again.'); }
+          finally { btn.disabled = false; }
+        });
+      },
+      onSubmit: async () => {},
+    });
+  }
+
   // ---------- deletes and other actions ----------
   async function deleteLoan(id) {
     const l = S.loans.get(id); if (!l) return;
@@ -1515,7 +2002,10 @@ const Engine = (() => {
       return;
     }
     if (!await ask({ title: `Delete loan ${loanNo(l)}?`, body: `This permanently removes the ${money(Number(l.principal) || 0)} loan to ${esc(nameOf(l.borrowerId))}.`, ok: 'Delete loan' })) return;
-    await guarded(async () => { await drop('loans/' + id); location.hash = 'loans'; toast('Loan deleted'); });
+    await guarded(async () => {
+      for (const f of [...S.followups.values()].filter(x => x.loanId === id)) await drop('followups/' + f.id);
+      await drop('loans/' + id); location.hash = 'loans'; toast('Loan deleted');
+    });
   }
   async function deletePayment(id) {
     const p = S.payments.get(id); if (!p) return;
@@ -1602,7 +2092,9 @@ const Engine = (() => {
   async function removeExamples() {
     const ex = name => [...S[name].values()].filter(x => x.example);
     const pays = ex('payments'), titles = ex('titles'), loans = ex('loans'), borrowers = ex('borrowers');
-    const n = pays.length + titles.length + loans.length + borrowers.length;
+    const exLoans = new Set(loans.map(l => l.id));
+    const fus = [...S.followups.values()].filter(f => f.example || (exLoans.has(f.loanId) && f.kind === 'reminder'));
+    const n = pays.length + titles.length + loans.length + borrowers.length + fus.length;
     if (!n) return;
     if (!await ask({ title: 'Clear sample data?', body: `This deletes the sample borrowers, loans, payments and collateral (${plural(n, 'record')}). Records you added stay.`, ok: 'Clear sample data' })) return;
     toast('Clearing sample data…', true);
@@ -1610,8 +2102,9 @@ const Engine = (() => {
       const keptLoan = new Set();
       for (const p of pays) await drop('payments/' + p.id);
       for (const t of titles) await drop('titles/' + t.id);
+      for (const f of fus) await drop('followups/' + f.id);
       for (const l of loans) {
-        const own = [...S.payments.values()].some(p => p.loanId === l.id && !p.example) || [...S.titles.values()].some(t => t.loanId === l.id && !t.example);
+        const own = [...S.payments.values()].some(p => p.loanId === l.id && !p.example) || [...S.titles.values()].some(t => t.loanId === l.id && !t.example) || [...S.followups.values()].some(f => f.loanId === l.id && !fus.includes(f));
         if (own) { keptLoan.add(l.id); continue; }
         await drop('loans/' + l.id);
       }
@@ -1702,14 +2195,23 @@ const Engine = (() => {
         const l = S.loans.get(t.loanId);
         return { 'Title number': t.titleNumber || '', Loan: l ? loanNo(l) : '', Borrower: l ? nameOf(l.borrowerId) : '', 'Property type': t.kind || '', 'Document type': t.docType || '', 'Registered owner': t.ownerName || '', Location: t.location || '', 'Land area (m2)': t.sizeM2 ?? '', 'Estimated value': t.value ?? '', 'Date received': t.receivedDate || '', 'Storage location': t.keptAt || '', Status: t.status || '', 'Return date': t.returnedDate || '', 'Returned to': t.returnedTo || '', Notes: t.notes || '' };
       });
+      const fus = [...S.followups.values()].sort((a, b) => cmp(a.date, b.date)).map(f => {
+        const l = S.loans.get(f.loanId);
+        const st = l ? promiseState(f, M.pays.get(l.id) || [], M.asOf) : null;
+        return { Date: f.date || '', Loan: l ? loanNo(l) : '', Borrower: l ? nameOf(l.borrowerId) : '', Type: FU_KIND[f.kind] || 'Note', Note: f.note || '', 'Promised date': f.promiseDate || '', 'Promised amount': Number(f.promiseAmount) || '', 'Promise status': st ? { kept: 'Kept', broken: 'Broken', pending: 'Pending' }[st] : '' };
+      });
+      const report = reportRows(M).map(r => ({ Month: fmtMonth(r.ym), 'Interest due': r.due, 'Interest collected': r.got, 'Principal lent': r.lent, 'Principal repaid': r.back, 'Outstanding at month end': r.outEnd, Yield: r.yld === null ? '' : r.yld }));
       const blob = buildXlsx([
         { name: 'Loans', rows: loans, percentCols: ['Monthly rate'] },
         { name: 'Payments', rows: payments },
         { name: 'Borrowers', rows: borrowers },
         { name: 'Collateral', rows: titles },
+        { name: 'Follow-ups', rows: fus },
+        { name: 'Monthly report', rows: report, percentCols: ['Yield'] },
       ]);
       await S.downloads.save({ filename: `kamchey-${today()}.xlsx`, data: blob });
       toast('Excel workbook saved');
+      if (S.canWrite) saveSettings({ lastExportAt: new Date().toISOString() }).catch(e => console.warn(e));
     } catch (e) {
       console.error(e);
       if (!(e && e.code === 'declined')) toast(e && e.code === 'rate_limited' ? 'Another download is waiting. Try again in a moment.' : 'The file couldn’t be saved. Try again.');
@@ -1731,6 +2233,11 @@ const Engine = (() => {
       case 'payoff': paymentForm({ loanId: el.dataset.loan, payoff: true }); break;
       case 'edit-pay': if (S.payments.get(id)) paymentForm({ payment: S.payments.get(id) }); break;
       case 'del-pay': deletePayment(id); break;
+      case 'receipt': if (S.payments.get(id)) receiptSheet(S.payments.get(id)); break;
+      case 'remind': reminderSheet(el.dataset.loan || id); break;
+      case 'add-fu': followupForm({ loanId: el.dataset.loan || id }); break;
+      case 'edit-fu': if (S.followups.get(id)) followupForm({ fu: S.followups.get(id) }); break;
+      case 'del-fu': deleteFollowup(id); break;
       case 'new-borrower': borrowerForm(null); break;
       case 'edit-borrower': if (S.borrowers.get(id)) borrowerForm(S.borrowers.get(id)); break;
       case 'del-borrower': deleteBorrower(id); break;
@@ -1747,7 +2254,7 @@ const Engine = (() => {
     }
   });
   document.addEventListener('input', e => {
-    const k = { 'loan-q': 'loanQ', 'title-q': 'titleQ', 'borrower-q': 'borrowerQ' }[e.target.id];
+    const k = { 'loan-q': 'loanQ', 'title-q': 'titleQ', 'borrower-q': 'borrowerQ', 'pay-q': 'payQ' }[e.target.id];
     if (k) { S.ui[k] = e.target.value; render(); }
   });
   document.addEventListener('change', e => {
@@ -1755,17 +2262,29 @@ const Engine = (() => {
     if (e.target.matches && e.target.matches('input[data-photo]')) { const files = [...e.target.files]; e.target.value = ''; uploadPhotos(e.target.dataset.photo, files); }
   });
   document.addEventListener('submit', async e => {
-    if (e.target.id !== 'settings-form') return;
+    const form = e.target;
+    if (!['settings-form', 'biz-form', 'tpl-form'].includes(form.id)) return;
     e.preventDefault();
-    const form = e.target, err = form.querySelector('.form-error');
+    const err = form.querySelector('.form-error');
     err.hidden = true;
-    const rp = toNum(fv(form, 'defaultRate'));
-    const partial = fv(form, 'partialMonth');
-    if (!(rp >= 0 && rp <= 100)) { err.textContent = 'Enter the monthly rate as a percent, for example 2.'; err.hidden = false; return; }
-    try {
-      await put('settings/main', { defaultRate: Math.round(rp * 10000) / 1000000, partialMonth: ['full', 'days', 'none'].includes(partial) ? partial : 'full', updatedAt: new Date().toISOString() });
-      toast('Settings saved');
-    } catch (ex) { err.textContent = errText(ex); err.hidden = false; }
+    let changes;
+    if (form.id === 'settings-form') {
+      const rp = toNum(fv(form, 'defaultRate'));
+      const partial = fv(form, 'partialMonth');
+      if (!(rp >= 0 && rp <= 100)) { err.textContent = 'Enter the monthly rate as a percent, for example 2.'; err.hidden = false; return; }
+      changes = { defaultRate: Math.round(rp * 10000) / 1000000, partialMonth: ['full', 'days', 'none'].includes(partial) ? partial : 'full' };
+    } else if (form.id === 'biz-form') {
+      changes = { businessName: fv(form, 'businessName'), businessPhone: fv(form, 'businessPhone') };
+    } else {
+      changes = { reminderLang: fv(form, 'reminderLang') === 'en' ? 'en' : 'km' };
+      // Standard wording is stored as blank, so later improvements to it still reach this ledger.
+      for (const k of Object.keys(TPL)) { const v = fv(form, k); changes[k] = v === TPL[k] ? '' : v; }
+    }
+    const btn = form.querySelector('[type="submit"]');
+    btn.disabled = true;
+    try { await saveSettings(changes); toast(form.id === 'tpl-form' ? 'Messages saved' : form.id === 'biz-form' ? 'Details saved' : 'Settings saved'); }
+    catch (ex) { err.textContent = errText(ex); err.hidden = false; }
+    finally { btn.disabled = false; }
   });
   document.addEventListener('error', e => {
     const img = e.target;

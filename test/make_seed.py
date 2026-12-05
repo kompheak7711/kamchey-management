@@ -27,5 +27,9 @@ title("tex1", "lex1", "House", "Hard title", "EX-04-1188", "Sophea Chan", "Sen S
 title("tex2", "lex2", "Land", "Soft title", "EX-07-2210", "Malis Kim", "Svay Dangkum, Siem Reap", 450, 9000, "2025-12-15", "Office safe")
 title("tex3", "lex3", "Land", "Hard title", "EX-12-0345", "Sophea Chan", "Sen Sok, Phnom Penh", 300, 40000, "2026-04-10", "Bank safe box")
 title("tex4", "lex4", "Land and house", "Hard title", "EX-08-7781", "Rithy Sok", "Ta Khmau, Kandal", 220, 60000, "2026-06-01", "Office safe")
+def fu(fid, loan, date, kind, note, pdate="", pamt=0):
+    add(f"followups/{fid}", loanId=loan, date=date, kind=kind, note=note, promiseDate=pdate, promiseAmount=pamt)
+fu("fex1", "lex4", "2026-10-20", "call", "Said he will pay both months after selling rice.", "2026-10-25", 400)
+fu("fex2", "lex2", "2026-10-22", "visit", "Asked for more time to repay the principal.", "2026-11-15", 3000)
 json.dump(docs, open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "seed.json"), "w"), indent=1)
 print(len(docs), "docs")

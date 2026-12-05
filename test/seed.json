@@ -421,5 +421,27 @@
   "createdAt": "2026-10-27T20:30:00.000Z",
   "updatedAt": "2026-10-27T20:30:00.000Z",
   "example": true
+ },
+ "followups/fex1": {
+  "loanId": "lex4",
+  "date": "2026-10-20",
+  "kind": "call",
+  "note": "Said he will pay both months after selling rice.",
+  "promiseDate": "2026-10-25",
+  "promiseAmount": 400,
+  "createdAt": "2026-10-27T20:30:00.000Z",
+  "updatedAt": "2026-10-27T20:30:00.000Z",
+  "example": true
+ },
+ "followups/fex2": {
+  "loanId": "lex2",
+  "date": "2026-10-22",
+  "kind": "visit",
+  "note": "Asked for more time to repay the principal.",
+  "promiseDate": "2026-11-15",
+  "promiseAmount": 3000,
+  "createdAt": "2026-10-27T20:30:00.000Z",
+  "updatedAt": "2026-10-27T20:30:00.000Z",
+  "example": true
  }
 }
