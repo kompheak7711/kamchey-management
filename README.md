@@ -27,7 +27,7 @@ The whole app is one file, `index.html`. It runs as a private artifact on claude
 |---|---|
 | `index.html` | The app: screens, interest engine and Excel export |
 | `test/engine.test.js` | Checks the interest math |
-| `test/run.js` | Walks through every screen in a headless browser with the example loans, prints what it sees and saves screenshots to `test/shots/` |
+| `test/run.js` | Walks through every screen in a headless browser with the example loans, prints what it sees and saves screenshots to `test/shots/`. Its PASS/FAIL checks cover keyboard use and contrast; any FAIL makes `npm test` fail |
 | `test/mock.js` | Stands in for the claude.ai runtime (database, files, downloads) during `run.js` |
 | `test/seed.json` | The example loans used by `run.js` |
 | `test/make_seed.py` | Rebuilds `seed.json` |
