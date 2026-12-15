@@ -249,7 +249,7 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
   // Open the More menu that holds `item` with the keyboard, then press the item.
   const menuPress = async (p, item) => { await press(p, `details.menu-wrap:has(${item}) > summary`); await press(p, item); };
   const sync = (p, path) => p.evaluate(async path => { const db = await window.claude.use('db'); await db.doc(path).update({ notes: 'Changed on another device (test)' }); }, path);
-  const closeSheet = async p => { await p.click('#sheet .sheet-foot [data-close]'); await settle(p, 80); if (await p.evaluate(() => document.querySelector('#ask').open)) { await p.click('#ask-yes'); await settle(p, 80); } };
+  const closeSheet = async p => { await p.click((await p.locator('#sheet .sheet-foot [data-close]').count()) ? '#sheet .sheet-foot [data-close]' : '#sheet .sheet-head [data-close]'); /* the Reminder and Receipt dialogs have no Cancel (B-17) */ await settle(p, 80); if (await p.evaluate(() => document.querySelector('#ask').open)) { await p.click('#ask-yes'); await settle(p, 80); } };
   const focused = p => p.evaluate(() => {
     const a = document.activeElement;
     if (!a || a === document.body) return { body: true };
@@ -1088,7 +1088,7 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
         await go(page, h); const m = await mains(page, '.top, #view');
         if (m.length > 1) bad.push(`${vw.width}px #${h}: ${m.join(', ')}`);
       }
-      for (const [what, h, sel, keep] of [['reminder', 'loan-lex4', '.sec-head [data-act=remind]', ['Copy message', 'Share to Telegram', 'Cancel', 'Done']], ['receipt', 'payments', null, ['Save as image', 'Copy text', 'Share to Telegram', 'Cancel', 'Done']], ['record payment', 'loan-lex4', '.head-actions [data-act=pay]', ['Cancel', 'Save payment']], ['follow-up', 'loan-lex4', '.sec-head [data-act=add-fu]', ['Cancel', 'Save follow-up']]]) {
+      for (const [what, h, sel, keep] of [['reminder', 'loan-lex4', '.sec-head [data-act=remind]', ['Copy message', 'Share to Telegram', 'Done']], ['receipt', 'payments', null, ['Save as image', 'Copy text', 'Share to Telegram', 'Done']] /* no Cancel in these two (B-17) */, ['record payment', 'loan-lex4', '.head-actions [data-act=pay]', ['Cancel', 'Save payment']], ['follow-up', 'loan-lex4', '.sec-head [data-act=add-fu]', ['Cancel', 'Save follow-up']]]) {
         await go(page, h);
         if (sel) await page.click(sel); else { await page.click('.row:first-child summary'); await page.click('.row:first-child [data-act=receipt]'); }
         await settle(page);
@@ -1826,6 +1826,187 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
       await ctx.close();
     }
     check('B-31 each reminder message box shows the standard message in full at 390 and 1280 px', !bad.length, bad.join('; '));
+  });
+
+
+  // 14. Reminder and receipt dialogs (audit 2 rows B-12, B-17, B-19, B-21, B-23, B-24).
+  // The number each old payment's receipt showed before numbers were stored: its place among all payments.
+  const seedPays = Object.entries(seed).filter(([k]) => k.startsWith('payments/')).map(([k, v]) => ({ ...v, id: k.slice(9) }));
+  const cmpS = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const shownBefore = Object.fromEntries(seedPays.slice().sort((a, b) => cmpS(a.createdAt || '', b.createdAt || '') || cmpS(a.date || '', b.date || '') || cmpS(a.id, b.id)).map((p, i) => [p.id, i + 1]));
+  const storeOf = p => p.evaluate(() => Object.fromEntries(window.__store.entries()));
+  const receiptTitle = (p, id) => p.evaluate(id => { const b = document.querySelector(`[data-act=receipt][data-id="${id}"]`); if (!b) return 'no receipt'; b.click(); const t = document.getElementById('sheet-title').textContent; document.getElementById('sheet').close(); return t; }, id);
+  const payWrites = p => p.evaluate(() => window.__writes.filter(w => w[1].startsWith('payments/') || w[1] === 'settings/main').map(w => w.join(' ')));
+  const recordPayment = async (p, loan, amount) => { await go(p, 'loan-' + loan); await p.click('.head-actions [data-act=pay]'); await settle(p); await p.fill('#p-int', String(amount)); await p.fill('#p-prin', ''); await p.click('#sheet button[type=submit]'); await settle(p, 400); const t = await p.evaluate(() => document.querySelector('#sheet').open ? document.getElementById('sheet-title').textContent : ''); await p.evaluate(() => { const d = document.querySelector('#sheet'); if (d.open) d.close(); }); await settle(p); return t; };
+
+  await attempt('B-12 old payments get, once, exactly the receipt number they showed, only after all records have loaded, and nothing else in them changes', async () => {
+    const bad = [];
+    // Not before everything has loaded: with one collection held back, nothing is numbered.
+    const c0 = await newContext({ timezoneId: 'Asia/Phnom_Penh' });
+    await c0.addInitScript({ path: path.join(__dirname, 'mock.js') }); await c0.addInitScript(`window.__mockInit(${JSON.stringify(seed)}); window.__hold = ['loans'];`);
+    const p0 = await c0.newPage(); await p0.goto(url); await p0.waitForTimeout(1200);
+    const early = await payWrites(p0); if (early.length) bad.push(`written before all records loaded: ${early.slice(0, 3).join(', ')}`);
+    await c0.close();
+    ({ ctx, page } = await open()); await settle(page, 600);
+    const st = await storeOf(page);
+    for (const sp of seedPays) {
+      const now = st['payments/' + sp.id] || {}, { receiptNo, ...rest } = now, { id, ...was } = sp;
+      if (receiptNo !== shownBefore[sp.id]) bad.push(`${sp.id}: stored ${receiptNo}, showed R-${String(shownBefore[sp.id]).padStart(4, '0')}`);
+      if (JSON.stringify(rest) !== JSON.stringify(was)) bad.push(`${sp.id}: other fields changed`);
+    }
+    if ((st['settings/main'] || {}).receiptSeq !== seedPays.length) bad.push(`highest number saved: ${(st['settings/main'] || {}).receiptSeq}`);
+    await go(page, 'payments');
+    const t = await receiptTitle(page, 'pex24');
+    if (t !== `Receipt R-${String(shownBefore.pex24).padStart(4, '0')}`) bad.push(`pex24 receipt "${t}"`);
+    check('B-12 old payments get, once, exactly the receipt number they showed, only after all records have loaded, and nothing else in them changes', !bad.length, bad.slice(0, 5).join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-12 deleting an older payment changes no other receipt number, and editing a payment keeps its number', async () => {
+    ({ ctx, page } = await open()); await settle(page, 600);
+    const bad = [];
+    await go(page, 'payments');
+    const before = {}; for (const sp of seedPays) before[sp.id] = await receiptTitle(page, sp.id);
+    await page.evaluate(async () => { const db = await window.claude.use('db'); await db.doc('payments/pex01').delete(); }); await settle(page, 400);
+    for (const sp of seedPays.filter(x => x.id !== 'pex01')) { const t = await receiptTitle(page, sp.id); if (t !== before[sp.id]) bad.push(`${sp.id}: "${before[sp.id]}" became "${t}"`); }
+    await go(page, 'loan-lex4'); await menuPress(page, '[data-act=edit-pay][data-id=pex24]'); await page.fill('#p-notes', 'Edited (test)'); await press(page, '#sheet button[type=submit]'); await settle(page, 400);
+    await go(page, 'payments');
+    const edited = await receiptTitle(page, 'pex24'), no = (await storeOf(page))['payments/pex24'].receiptNo;
+    if (edited !== before.pex24 || no !== shownBefore.pex24) bad.push(`after editing pex24: "${edited}", stored ${no}`);
+    check('B-12 deleting an older payment changes no other receipt number, and editing a payment keeps its number', !bad.length, bad.slice(0, 4).join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-12 deleting the newest payment does not free its receipt number', async () => {
+    ({ ctx, page } = await open()); await settle(page, 600);
+    const first = await recordPayment(page, 'lex4', 15);
+    const id = await page.evaluate(() => [...window.__store.entries()].filter(([k, v]) => k.startsWith('payments/') && v.interest === 15).map(([k]) => k.slice(9))[0]);
+    await page.evaluate(async id => { const db = await window.claude.use('db'); await db.doc('payments/' + id).delete(); }, id); await settle(page, 300);
+    const second = await recordPayment(page, 'lex4', 16);
+    const n = t => Number((t.match(/R-(\d{4})$/) || [])[1]);
+    check('B-12 deleting the newest payment does not free its receipt number', n(first) === seedPays.length + 1 && n(second) === seedPays.length + 2, `first "${first}", after deleting it the next is "${second}"`);
+    await ctx.close();
+  });
+
+  await attempt('B-12 numbering cut short finishes on the next open with the same numbers, and a second open writes nothing', async () => {
+    const bad = [];
+    const order = Object.keys(shownBefore).sort((a, b) => shownBefore[a] - shownBefore[b]);
+    const half = JSON.parse(JSON.stringify(seed));
+    order.slice(0, 10).forEach(id => { half['payments/' + id].receiptNo = shownBefore[id]; }); // the first run stopped after 10
+    ({ ctx, page } = await open({}, half)); await settle(page, 600);
+    const st = await storeOf(page);
+    order.forEach(id => { if (st['payments/' + id].receiptNo !== shownBefore[id]) bad.push(`${id}: ${st['payments/' + id].receiptNo}, not ${shownBefore[id]}`); });
+    const w1 = await payWrites(page);
+    if (w1.length !== 15 || w1.some(w => w.startsWith('set payments/'))) bad.push(`second run wrote ${w1.length}: ${w1.slice(0, 3).join(', ')}`);
+    await ctx.close();
+    ({ ctx, page } = await open({}, st)); await settle(page, 600);
+    const w2 = await payWrites(page);
+    if (w2.length) bad.push(`a further open wrote ${w2.join(', ')}`);
+    check('B-12 numbering cut short finishes on the next open with the same numbers, and a second open writes nothing', !bad.length, bad.slice(0, 4).join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-12 if writing the numbers fails the app still works, shows no number as final, and finishes later', async () => {
+    const bad = [];
+    const c = await newContext({ viewport: { width: 1280, height: 900 }, timezoneId: 'Asia/Phnom_Penh' });
+    await c.addInitScript({ path: path.join(__dirname, 'mock.js') }); await c.addInitScript(`window.__mockInit(${JSON.stringify(seed)}); window.__fail = { writes: 3 };`);
+    await c.addInitScript(() => { const fixed = new Date('2026-10-27T20:30:00+07:00').getTime(); const D = Date; class FD extends D { constructor(...a) { super(...(a.length ? a : [fixed])); } static now() { return fixed; } } window.Date = FD; });
+    const p = await c.newPage(); const pe = []; p.on('pageerror', e => pe.push(e.message));
+    await p.goto(url + '#payments'); await p.waitForFunction(() => !document.querySelector('#view').textContent.includes('Loading your records'), null, { timeout: 5000 }); await settle(p, 600);
+    const st = await storeOf(p), unnumbered = seedPays.filter(sp => !st['payments/' + sp.id].receiptNo).map(sp => sp.id);
+    if (!unnumbered.length) bad.push('the failed writes left nothing unnumbered (test setup)');
+    const t = unnumbered.length ? await receiptTitle(p, unnumbered[0]) : '';
+    const card = unnumbered.length ? await p.evaluate(id => { document.querySelector(`[data-act=receipt][data-id="${id}"]`).click(); const r = document.querySelector('.receipt-head').textContent; document.getElementById('sheet').close(); return r; }, unnumbered[0]) : '';
+    if (/R-\d{4}/.test(t) || /R-\d{4}/.test(card) || !/not saved yet/.test(card)) bad.push(`an unnumbered payment's receipt: "${t}" / "${card}"`);
+    if (pe.length || !(await p.evaluate(() => document.querySelectorAll('#view .row').length))) bad.push(`the app broke: ${pe.join(', ')}`);
+    await p.evaluate(async () => { window.__fail = {}; const db = await window.claude.use('db'); await db.doc('borrowers/bexrithy').update({ notes: 'Synced (test)' }); }); await settle(p, 600); // the connection is back: any later update tries again
+    const st2 = await storeOf(p);
+    seedPays.forEach(sp => { if (st2['payments/' + sp.id].receiptNo !== shownBefore[sp.id]) bad.push(`${sp.id} later: ${st2['payments/' + sp.id].receiptNo}`); });
+    check('B-12 if writing the numbers fails the app still works, shows no number as final, and finishes later', !bad.length, bad.slice(0, 4).join('; '));
+    await c.close();
+  });
+
+  await attempt('B-17 the Reminder and Receipt dialogs close with Done or the X only; other dialogs keep Cancel', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    const buttons = () => page.evaluate(() => [...document.querySelectorAll('#sheet button')].filter(b => b.getClientRects().length).map(b => b.textContent.trim() || b.getAttribute('aria-label')));
+    await go(page, 'loan-lex4'); await page.click('.sec-head [data-act=remind][data-loan=lex4]'); await settle(page);
+    let b = await buttons(); if (b.includes('Cancel') || !b.includes('Done') || !b.includes('Close')) bad.push(`Reminder: ${b.join(', ')}`);
+    await page.click('#sheet .sheet-head [data-close]'); await settle(page);
+    await go(page, 'payments'); await page.click('.row:first-child summary'); await page.click('.row:first-child [data-act=receipt]'); await settle(page);
+    b = await buttons(); if (b.includes('Cancel') || !b.includes('Done') || !b.includes('Close')) bad.push(`Receipt: ${b.join(', ')}`);
+    await page.click('#sheet button[type=submit]'); await settle(page);
+    await go(page, 'loan-lex4'); await page.click('.head-actions [data-act=pay]'); await settle(page);
+    b = await buttons(); if (!b.includes('Cancel')) bad.push(`Record payment lost Cancel: ${b.join(', ')}`);
+    check('B-17 the Reminder and Receipt dialogs close with Done or the X only; other dialogs keep Cancel', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-19 switching the reminder’s language keeps the text edited in each language, and switching back brings it back', async () => {
+    ({ ctx, page } = await open());
+    await go(page, 'loan-lex4'); await page.click('.sec-head [data-act=remind][data-loan=lex4]'); await settle(page);
+    const text = () => page.evaluate(() => document.getElementById('m-text').value);
+    await page.fill('#m-text', 'Edited in Khmer (test)');
+    await page.click('#sheet input[name=lang][value=en]'); await settle(page, 60);
+    const en0 = await text();
+    await page.fill('#m-text', 'Edited in English (test)');
+    await page.click('#sheet input[name=lang][value=km]'); await settle(page, 60); const km = await text();
+    await page.click('#sheet input[name=lang][value=en]'); await settle(page, 60); const en = await text();
+    check('B-19 switching the reminder’s language keeps the text edited in each language, and switching back brings it back', /^Hello /.test(en0) && km === 'Edited in Khmer (test)' && en === 'Edited in English (test)', JSON.stringify({ en0: en0.slice(0, 30), km, en }));
+    await ctx.close();
+  });
+
+  await attempt('B-21 an English reminder one day late says “1 day ago”, with the standard message and with one saved in Settings', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    await page.evaluate(async () => {
+      const db = await window.claude.use('db'), at = '2026-10-27T00:00:00.000Z';
+      await db.doc('borrowers/btest').set({ name: 'Test Borrower (example)', phone: '', phone2: '', address: '', idNumber: '', guarantorName: '', guarantorPhone: '', notes: '', createdAt: at, updatedAt: at, example: true });
+      await db.doc('loans/ltest').set({ number: 9, borrowerId: 'btest', startDate: '2026-09-26', principal: 1000, rate: 0.02, termMonths: 6, notes: '', createdAt: at, updatedAt: at, example: true }); // first interest due 26 Oct: 1 day late
+    });
+    await settle(page);
+    const english = async () => { await go(page, 'loan-ltest'); await page.click('.sec-head [data-act=remind]'); await settle(page); await page.click('#sheet input[name=lang][value=en]'); await settle(page, 60); const t = await page.evaluate(() => document.getElementById('m-text').value); await closeSheet(page); return t; };
+    const std = await english();
+    if (!/\(1 day ago\)/.test(std) || /1 days/.test(std)) bad.push(`standard: "${std}"`);
+    await go(page, 'more'); await page.fill('#s-enlate', 'Hi {name}, {amount} on {loan} was due {due}, {days} days ago. (test)'); await press(page, '#tpl-form button[type=submit]'); await settle(page, 300);
+    const saved = await english();
+    if (!/, 1 day ago\./.test(saved) || /1 days/.test(saved)) bad.push(`saved in Settings: "${saved}"`);
+    check('B-21 an English reminder one day late says “1 day ago”, with the standard message and with one saved in Settings', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-23 the saved receipt image shows the whole of a long line, wrapped, as the screen does', async () => {
+    ({ ctx, page } = await open());
+    await page.evaluate(async () => {
+      const db = await window.claude.use('db'), at = '2026-10-27T00:00:00.000Z';
+      await db.doc('borrowers/btest').set({ name: 'Test Borrower (example)', phone: '', phone2: '', address: '', idNumber: '', guarantorName: '', guarantorPhone: '', notes: '', createdAt: at, updatedAt: at, example: true });
+      await db.doc('loans/ltest').set({ number: 9, borrowerId: 'btest', startDate: '2026-06-01', principal: 1000, rate: 0.02, termMonths: 12, notes: '', createdAt: at, updatedAt: at, example: true });
+      await db.doc('payments/ptest').set({ loanId: 'ltest', date: '2026-09-01', interest: 60, principal: 0, method: 'Cash', notes: '(test)', createdAt: at, updatedAt: at, example: true }); // three months of interest at once
+    });
+    await settle(page, 500);
+    await go(page, 'loan-ltest'); await menuPress(page, '[data-act=receipt][data-id=ptest]');
+    const shown = await page.evaluate(() => [...document.querySelectorAll('#sheet .receipt dd small')].map(x => x.textContent.trim()).sort((a, b) => b.length - a.length)[0] || '');
+    await page.evaluate(() => { window.__drawn = []; const f = CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText = function (t, x, y) { window.__drawn.push({ t: String(t), x, w: this.measureText(String(t)).width, align: this.textAlign, cw: this.canvas.width / 2 }); return f.apply(this, arguments); }; });
+    await page.click('#rc-img'); await settle(page, 800);
+    const r = await page.evaluate(shown => { const d = window.__drawn || []; const starts = d.findIndex(x => shown.startsWith(x.t.replace(/…$/, '')) && x.t.length > 5); const lines = []; if (starts >= 0) for (const x of d.slice(starts)) { if (!shown.includes(x.t.replace(/…$/, ''))) break; lines.push(x); } return { lines: lines.map(x => x.t), cut: d.some(x => x.t.endsWith('…')), outside: lines.filter(x => (x.align === 'right' ? x.x - x.w : x.x) < 0 || (x.align === 'right' ? x.x : x.x + x.w) > x.cw).length }; }, shown);
+    const joined = r.lines.join(' ');
+    check('B-23 the saved receipt image shows the whole of a long line, wrapped, as the screen does', shown.length > 60 && joined === shown && !r.cut && !r.outside, JSON.stringify({ shown, drawn: r.lines, cut: r.cut, outside: r.outside }));
+    await ctx.close();
+  });
+
+  await attempt('B-24 one action, one name: “Remind”, “Add follow-up” and “Show receipt” in buttons and menus', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    const names = () => page.evaluate(() => [...document.querySelectorAll('#view button, #view a.btn, #view .menu button')].map(b => b.textContent.trim()));
+    await go(page, 'loan-lex4');
+    const onLoan = await names();
+    for (const want of ['Remind', 'Add follow-up']) if (!onLoan.includes(want)) bad.push(`loan page has no “${want}”`);
+    for (const old of ['Send reminder', 'Add follow-up note', 'Receipt']) if (onLoan.includes(old)) bad.push(`loan page still says “${old}”`);
+    await go(page, 'payments');
+    const onPays = await names();
+    if (!onPays.includes('Show receipt') || onPays.includes('Receipt')) bad.push(`payments menu: ${[...new Set(onPays.filter(x => /receipt/i.test(x)))].join(', ')}`);
+    check('B-24 one action, one name: “Remind”, “Add follow-up” and “Show receipt” in buttons and menus', !bad.length, bad.join('; '));
+    await ctx.close();
   });
 
   await browser.close();

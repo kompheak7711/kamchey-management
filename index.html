@@ -721,7 +721,7 @@ const Engine = (() => {
 (() => {
   'use strict';
   document.documentElement.lang = 'en'; // B-13: the page is English; Khmer parts carry lang="km"
-  const DEFAULTS = { defaultRate: 0.02, partialMonth: 'full', businessName: '', businessPhone: '', reminderLang: 'km', tplKmLate: '', tplKmDue: '', tplEnLate: '', tplEnDue: '', lastExportAt: '' };
+  const DEFAULTS = { defaultRate: 0.02, partialMonth: 'full', businessName: '', businessPhone: '', reminderLang: 'km', tplKmLate: '', tplKmDue: '', tplEnLate: '', tplEnDue: '', lastExportAt: '', receiptSeq: 0 };
   // Reminder templates. {name} {loan} {amount} {due} {days} {lender} are filled in for each borrower.
   const TPL = {
     tplKmLate: 'សួស្តី {name}។ នេះជាការរំលឹកពី {lender}។ ការប្រាក់ចំនួន {amount} សម្រាប់កម្ចីលេខ {loan} ត្រូវបង់នៅថ្ងៃទី {due} (យឺត {days} ថ្ងៃហើយ)។ សូមមេត្តាបង់ឱ្យបានឆាប់។ សូមអរគុណ។',
@@ -853,7 +853,8 @@ const Engine = (() => {
     const key = (km ? 'tplKm' : 'tplEn') + (f.late ? 'Late' : 'Due');
     const lender = S.settings.businessName || (km ? 'ម្ចាស់បំណុល' : 'your lender');
     const vals = { name: plainName(nameOf(l.borrowerId)), loan: loanNo(l), amount: money(f.amount), due: km ? fmtDateKm(f.due) : fmtDate(f.due), days: String(f.days), lender };
-    return tplText(key).replace(/\{(name|loan|amount|due|days|lender)\}/g, (_, k) => vals[k]);
+    const text = f.days === 1 ? tplText(key).replace(/\{days\} days\b/g, '1 day') : tplText(key); // B-21: "(1 day ago)"
+    return text.replace(/\{(name|loan|amount|due|days|lender)\}/g, (_, k) => vals[k]);
   }
   const FU_KIND = { call: 'Phone call', visit: 'Visit', message: 'Message', reminder: 'Reminder sent', note: 'Note' };
   // A promise is kept when payments made from the follow-up date up to the promised date reach the promised amount.
@@ -1210,7 +1211,7 @@ const Engine = (() => {
         <div class="head-actions w">
           ${!c.closed || c.interestOwed > 0.004 ? `<button class="btn primary" type="button" data-act="pay" data-loan="${l.id}">${ico('banknote')}Record payment</button>` : ''}
           ${!c.closed ? `<button class="btn" type="button" data-act="payoff" data-loan="${l.id}">${ico('check')}Settle loan</button>` : ''}
-          ${moreMenu('More loan actions', (reminderFacts(l, c) ? menuItem('remind', l.id, 'Send reminder', 'send') : '') + menuItem('add-fu', l.id, 'Add follow-up note', 'note') + menuItem('edit-loan', l.id, 'Edit loan', 'pencil') + '<hr>' + menuItem('del-loan', l.id, 'Delete loan', 'trash', true))}
+          ${moreMenu('More loan actions', (reminderFacts(l, c) ? menuItem('remind', l.id, 'Remind', 'send') : '') + menuItem('add-fu', l.id, 'Add follow-up', 'note') + menuItem('edit-loan', l.id, 'Edit loan', 'pencil') + '<hr>' + menuItem('del-loan', l.id, 'Delete loan', 'trash', true))}
         </div>
       </div>
       <dl class="facts">
@@ -1396,7 +1397,7 @@ const Engine = (() => {
         <div class="row-sub">${what}${p.method ? ' · ' + esc(p.method) : ''}${p.notes ? ' · ' + esc(p.notes) : ''}</div>
       </div>
       <div class="row-side pay-side"><div class="amt">${money(i + pr)}</div>
-        ${dotsMenu(`Payment actions, ${esc(whose)}`, menuItem('receipt', p.id, 'Receipt', 'receipt') + menuItem('edit-pay', p.id, 'Edit payment', 'pencil') + '<hr>' + menuItem('del-pay', p.id, 'Delete payment', 'trash', true))}
+        ${dotsMenu(`Payment actions, ${esc(whose)}`, menuItem('receipt', p.id, 'Show receipt', 'receipt') + menuItem('edit-pay', p.id, 'Edit payment', 'pencil') + '<hr>' + menuItem('del-pay', p.id, 'Delete payment', 'trash', true))}
       </div></div>`;
   }
 
@@ -1837,10 +1838,10 @@ const Engine = (() => {
     modal(d);
     if (document.activeElement && document.activeElement.matches('.sheet-head [data-close]')) { const first = form.querySelector('.sheet-body select, .sheet-body input:not([type="checkbox"])'); if (first) first.focus(); }
   }
-  const sheetShell = (title, body, submitLabel, main = true) => `<form novalidate>
+  const sheetShell = (title, body, submitLabel, main = true, cancel = true) => `<form novalidate>
     <div class="sheet-head"><h2 id="sheet-title">${title}</h2><button type="button" class="icon-btn" data-close aria-label="Close">${ico('x')}</button></div>
     <div class="sheet-body">${body}</div>
-    <div class="sheet-foot"><p class="form-error" role="alert"></p><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn${main ? ' primary' : ''}">${submitLabel}</button></div>
+    <div class="sheet-foot"><p class="form-error" role="alert"></p>${cancel ? '<button type="button" class="btn" data-close>Cancel</button>' : ''}<button type="submit" class="btn${main ? ' primary' : ''}">${submitLabel}</button></div>
   </form>`;
 
   // A question. Its text describes the dialog (aria-describedby="ask-body"), so screen readers hear the facts with the title.
@@ -2136,9 +2137,13 @@ const Engine = (() => {
         const doc = { loanId, date, interest: i, principal: p, method: fv(form, 'method'), notes: fv(form, 'notes'), updatedAt: now };
         const wasClosed = info ? info.c.closed : false;
         const pid = isNew ? newId('p') : P0.id;
-        if (isNew) await put('payments/' + pid, { ...doc, createdAt: now });
+        // B-12: a new payment takes the next receipt number for good. The highest number is saved first, so a number
+        // is never given twice even if the payment write fails (then it is skipped). Editing keeps the number: patch
+        // leaves receiptNo as it is.
+        const receiptNo = isNew ? nextReceiptNo() : 0;
+        if (isNew) { await saveSettings({ receiptSeq: receiptNo }); await put('payments/' + pid, { ...doc, createdAt: now, receiptNo }); }
         else await patch('payments/' + pid, doc);
-        if (isNew && form.elements.namedItem('showReceipt') && form.elements.namedItem('showReceipt').checked) setTimeout(() => receiptSheet({ ...doc, createdAt: now, id: pid }), 0);
+        if (isNew && form.elements.namedItem('showReceipt') && form.elements.namedItem('showReceipt').checked) setTimeout(() => receiptSheet({ ...doc, createdAt: now, id: pid, receiptNo }), 0);
         const others = [...S.payments.values()].filter(x => x.loanId === loanId && x.id !== P0.id);
         const after = Engine.computeLoan(l, others.concat([doc]), today(), S.settings.partialMonth);
         if (after.closed && !wasClosed) {
@@ -2270,7 +2275,7 @@ const Engine = (() => {
         ${handle ? `<a class="btn" id="m-chat" href="https://t.me/${esc(handle)}" target="_blank" rel="noopener">Open chat @${esc(handle)}</a>` : ''}
         ${num ? `<a class="btn" id="m-sms" href="#">SMS ${esc(b.phone)}</a>` : ''}
       </div>
-      <p class="hint">Copying or opening a link adds “Reminder sent” to this loan’s follow-ups. If a link doesn’t open on your device, copy the message and paste it into Telegram or Messages.</p>`, 'Done', false), {
+      <p class="hint">Copying or opening a link adds “Reminder sent” to this loan’s follow-ups. If a link doesn’t open on your device, copy the message and paste it into Telegram or Messages.</p>`, 'Done', false, false), {
       onMount: form => {
         const area = form.querySelector('#m-text');
         const stop = e => e.stopPropagation();
@@ -2289,7 +2294,9 @@ const Engine = (() => {
           const sms = form.querySelector('#m-sms'); if (sms) sms.href = `sms:${num}?body=${encodeURIComponent(t)}`;
         };
         area.addEventListener('input', links);
-        form.querySelectorAll('input[name="lang"]').forEach(r => { r.addEventListener('input', stop); r.addEventListener('change', () => { area.value = reminderText(l, r.value); area.lang = r.value; links(); }); });
+        // B-19: switching language keeps what was typed in the other one; switching back brings it back.
+        const kept = {};
+        form.querySelectorAll('input[name="lang"]').forEach(r => { r.addEventListener('input', stop); r.addEventListener('change', () => { kept[area.lang] = area.value; area.value = kept[r.value] ?? reminderText(l, r.value); area.lang = r.value; links(); }); });
         form.querySelector('#m-copy').addEventListener('click', async () => {
           const ok = await copyText(area.value, area);
           toast(ok ? 'Message copied. Paste it into Telegram or Messages.' : 'Couldn’t copy. Select the text and copy it yourself.');
@@ -2310,6 +2317,42 @@ const Engine = (() => {
     interest: ['Interest', 'ការប្រាក់'], principal: ['Principal repaid', 'ប្រាក់ដើមបានសង'], total: ['Total received', 'សរុបបានទទួល'], method: ['Method', 'វិធីបង់'],
     left: ['Principal still owed', 'ប្រាក់ដើមនៅជំពាក់'], overdue: ['Interest still overdue', 'ការប្រាក់ហួសកំណត់'], next: ['Next interest due', 'ការប្រាក់ត្រូវបង់បន្ទាប់'], thanks: ['Thank you', 'សូមអរគុណ'],
   };
+  // B-12: receipt numbers are stored with each payment (receiptNo) and never reused. A new payment takes the next number
+  // above the highest ever given (settings receiptSeq), the highest stored, and the count of payments (an old payment
+  // without a stored number shows its place in the list, as receipts did before).
+  const fmtReceiptNo = n => 'R-' + String(n).padStart(4, '0');
+  const receiptOrder = (a, b) => cmp(a.createdAt, b.createdAt) || cmp(a.date, b.date) || cmp(a.id, b.id);
+  function nextReceiptNo() {
+    let top = Number(S.settings.receiptSeq) || 0;
+    for (const p of S.payments.values()) top = Math.max(top, Number(p.receiptNo) || 0);
+    return Math.max(top, S.payments.size) + 1;
+  }
+  // Payments saved before receipt numbers were stored get one, once: the number their receipt showed, their place in
+  // the list of all payments. Only from a complete list, only the receiptNo field, and only what is missing, so a run cut
+  // short finishes on the next open with the same numbers and a second run writes nothing. If a place is already taken
+  // (an older payment was deleted between two cut-short runs) the payment gets a new number above all others.
+  let numbering = false, seqWritten = 0;
+  const written = new Map(); // numbers this page has written, in case the update hasn't come back yet
+  async function numberReceipts() {
+    if (numbering || S.mode !== 'ready' || !S.paymentsComplete || !S.canWrite || !S.db) return;
+    const all = [...S.payments.values()].sort(receiptOrder), has = p => Number(p.receiptNo) || written.get(p.id) || 0;
+    const used = new Set(all.map(has).filter(Boolean));
+    let top = Math.max(Number(S.settings.receiptSeq) || 0, seqWritten, ...used, 0);
+    const todo = [];
+    all.forEach((p, i) => {
+      if (has(p)) return;
+      let n = i + 1;
+      if (used.has(n)) n = Math.max(top, all.length) + 1;
+      used.add(n); top = Math.max(top, n); todo.push([p.id, n]);
+    });
+    if (!todo.length && top <= Math.max(Number(S.settings.receiptSeq) || 0, seqWritten)) return;
+    numbering = true;
+    try {
+      for (const [id, n] of todo) { await patch('payments/' + id, { receiptNo: n }); written.set(id, n); }
+      if (top > Math.max(Number(S.settings.receiptSeq) || 0, seqWritten)) { await saveSettings({ receiptSeq: top }); seqWritten = top; }
+    } catch (e) { console.warn('Receipt numbers not all saved; they will be on the next open.', e); }
+    finally { numbering = false; }
+  }
   function receiptData(p) {
     const l = S.loans.get(p.loanId); if (!l) return null;
     const b = S.borrowers.get(l.borrowerId) || {};
@@ -2322,8 +2365,7 @@ const Engine = (() => {
     const covered = all1.filter(q => { const o = all0.find(x => x.n === q.n); return q.paid - (o ? o.paid : 0) > 0.004; })
       .map(q => { const o = all0.find(x => x.n === q.n); const part = q.paid < q.interest - 0.004 || (o && o.paid > 0.004); return `${fmtDate(q.start)} – ${fmtDate(q.due)}${part ? ' (part)' : ''}`; });
     const now = c1; // the loan as it stood right after this payment
-    const allPays = [...S.payments.values()].filter(x => x.id !== p.id).concat([p]).sort((a, b2) => cmp(a.createdAt, b2.createdAt) || cmp(a.date, b2.date) || cmp(a.id, b2.id));
-    const no = 'R-' + String(allPays.findIndex(x => x.id === p.id) + 1).padStart(4, '0');
+    const no = Number(p.receiptNo) ? fmtReceiptNo(Number(p.receiptNo)) : ''; // B-12: the stored number; none yet if not saved
     const i = Number(p.interest) || 0, pr = Number(p.principal) || 0;
     return { no, p, l, b, i, pr, total: i + pr, covered, left: now.outstanding, closed: now.closed, overdue: Math.max(0, now.interestOwed), next: !now.closed && now.next ? now.next : null };
   }
@@ -2340,14 +2382,29 @@ const Engine = (() => {
   }
   function receiptPlain(R) {
     const head = [S.settings.businessName, S.settings.businessPhone].filter(Boolean).join(' · ');
-    return [head, `${RL.title[0]} / ${RL.title[1]} ${R.no}`, ''].filter((x, k) => x || k === 2)
+    return [head, `${RL.title[0]} / ${RL.title[1]} ${R.no || '(number not saved yet)'}`, ''].filter((x, k) => x || k === 2)
       .concat(receiptLines(R).map(([lb, v, sub]) => `${lb[0]} / ${lb[1]}: ${v}${sub ? ` (${sub})` : ''}`), ['', `${RL.thanks[0]} / ${RL.thanks[1]}`]).join('\n');
   }
   async function receiptPng(R) {
     const F = '"IBM Plex Sans", "Noto Sans Khmer", system-ui, sans-serif';
     try { await Promise.all(['600 20px "IBM Plex Sans"', '400 14px "Noto Sans Khmer"'].map(f => document.fonts.load(f, 'ការប្រាក់ Aa'))); } catch (e) { /* system fonts */ }
     const rows = receiptLines(R), W = 720, pad = 44, scale = 2;
-    const heights = rows.map(r => (r[3] ? 66 : r[2] ? 62 : 46));
+    // B-23: a small line under a value wraps (after a comma where it can) to fit the right-hand part of the receipt.
+    const mg = document.createElement('canvas').getContext('2d'); mg.font = `400 13px ${F}`;
+    const wrap = (text, max) => {
+      const fits = t => mg.measureText(t).width <= max, out = []; let line = '';
+      const parts = String(text).split(', ');
+      parts.forEach((part, i) => {
+        const piece = part + (i < parts.length - 1 ? ',' : ''), next = line ? line + ' ' + piece : piece;
+        if (fits(next)) { line = next; return; }
+        if (line) out.push(line);
+        line = '';
+        for (const w of piece.split(' ')) { const n2 = line ? line + ' ' + w : w; if (line && !fits(n2)) { out.push(line); line = w; } else line = n2; } // a piece longer than a line: by words
+      });
+      return line ? out.concat([line]) : out;
+    };
+    const subs = rows.map(r => (r[2] ? wrap(r[2], W - 2 * pad - 240) : []));
+    const heights = rows.map((r, k) => (r[3] ? 66 : r[2] ? 62 + (subs[k].length - 1) * 18 : 46));
     const H = 210 + heights.reduce((s, h) => s + h, 0) + 70;
     const cv = document.createElement('canvas'); cv.width = W * scale; cv.height = H * scale;
     const g = cv.getContext('2d'); g.scale(scale, scale);
@@ -2357,7 +2414,7 @@ const Engine = (() => {
     g.fillStyle = '#14201C'; g.font = `700 26px ${F}`; g.fillText(S.settings.businessName || 'KamChey', pad, y);
     g.font = `400 15px ${F}`; g.fillStyle = '#56655F';
     if (S.settings.businessPhone) g.fillText(S.settings.businessPhone, pad, y + 24);
-    g.textAlign = 'right'; g.fillStyle = '#14201C'; g.font = `600 18px ${F}`; g.fillText(R.no, W - pad, y);
+    g.textAlign = 'right'; g.fillStyle = '#14201C'; g.font = `600 18px ${F}`; g.fillText(R.no || 'No number not saved yet', W - pad, y);
     g.textAlign = 'left'; y += 72;
     g.fillStyle = '#14201C'; g.font = `700 22px ${F}`; g.fillText(RL.title[0], pad, y);
     const tw = g.measureText(RL.title[0]).width;
@@ -2370,7 +2427,7 @@ const Engine = (() => {
       g.textAlign = 'left'; g.fillStyle = '#14201C'; g.font = `${strong ? 700 : 500} 16px ${F}`; g.fillText(lb[0], pad, y);
       g.fillStyle = '#56655F'; g.font = `400 13px ${F}`; g.fillText(lb[1], pad, y + 18);
       g.textAlign = 'right'; g.fillStyle = strong ? '#2E45B8' : '#14201C'; g.font = `${strong ? 700 : 600} ${strong ? 20 : 16}px ${F}`; g.fillText(v, W - pad, y);
-      if (sub) { g.fillStyle = '#56655F'; g.font = `400 13px ${F}`; g.fillText(sub.length > 60 ? sub.slice(0, 58) + '…' : sub, W - pad, y + 20); }
+      if (sub) { g.fillStyle = '#56655F'; g.font = `400 13px ${F}`; subs[k].forEach((line, j) => g.fillText(line, W - pad, y + 20 + j * 18)); }
       y += heights[k];
     });
     g.textAlign = 'center'; g.fillStyle = '#56655F'; g.font = `500 15px ${F}`; g.fillText(`${RL.thanks[0]} · ${RL.thanks[1]}`, W / 2, H - 40);
@@ -2381,9 +2438,9 @@ const Engine = (() => {
     if (!R) return;
     const text = receiptPlain(R);
     const biz = [S.settings.businessName, S.settings.businessPhone].filter(Boolean).map(esc).join(' · ');
-    openSheet(sheetShell(`Receipt ${R.no}`, `
+    openSheet(sheetShell(R.no ? `Receipt ${R.no}` : 'Receipt', `
       <div class="receipt" id="rc-card">
-        <div class="receipt-head"><b>${RL.title[0]} · <span lang="km">${RL.title[1]}</span></b><span class="mono">${R.no}</span>${biz ? `<span style="flex-basis:100%;color:var(--muted)">${biz}</span>` : ''}</div>
+        <div class="receipt-head"><b>${RL.title[0]} · <span lang="km">${RL.title[1]}</span></b><span class="mono">${R.no || '(number not saved yet)'}</span>${biz ? `<span style="flex-basis:100%;color:var(--muted)">${biz}</span>` : ''}</div>
         <dl>${receiptLines(R).map(([lb, v, sub, strong]) => `<div class="${strong ? 'total' : ''}"><dt>${lb[0]}<small lang="km">${lb[1]}</small></dt><dd>${esc(v)}${sub ? `<small>${esc(sub)}</small>` : ''}</dd></div>`).join('')}</dl>
       </div>
       ${S.settings.businessName ? '' : '<p class="hint">Add your business name in Settings to show it at the top of receipts.</p>'}
@@ -2393,13 +2450,13 @@ const Engine = (() => {
         <a class="btn" id="rc-tg" href="https://t.me/share/url?url=${encodeURIComponent(text)}" target="_blank" rel="noopener">${ico('send')}Share to Telegram</a>
       </div>
       ${S.downloads ? '' : '<p class="hint" id="rc-img-note">Save as image is available when this page is open in Claude.</p>'}
-      <p class="hint">Save the image, then send it from your photos or files in Telegram. Share to Telegram sends the receipt as text.</p>`, 'Done', false), {
+      <p class="hint">Save the image, then send it from your photos or files in Telegram. Share to Telegram sends the receipt as text.</p>`, 'Done', false, false), {
       onMount: form => {
         form.querySelector('#rc-copy').addEventListener('click', async () => toast(await copyText(text) ? 'Receipt copied' : 'Couldn’t copy the receipt.'));
         form.querySelector('#rc-img').addEventListener('click', async e => {
           const btn = e.currentTarget, had = document.activeElement === btn, label = btn.innerHTML;
           btn.disabled = true; btn.innerHTML = ico('download') + 'Saving…';
-          try { const blob = await receiptPng(R); await S.downloads.save({ filename: `receipt-${R.no}-${R.p.date}.png`, data: blob }); toast('Receipt image saved'); }
+          try { const blob = await receiptPng(R); await S.downloads.save({ filename: `receipt-${R.no || 'unnumbered'}-${R.p.date}.png`, data: blob }); toast('Receipt image saved'); }
           catch (ex) { console.error(ex); if (!(ex && ex.code === 'declined')) toast('The image couldn’t be saved. Try again.'); }
           finally { btn.disabled = false; btn.innerHTML = label; if (had && btn.isConnected && (!document.activeElement || document.activeElement === document.body)) btn.focus(); }
         });
@@ -2821,11 +2878,12 @@ const Engine = (() => {
   function listen(db) {
     unsubs.forEach(u => { try { if (typeof u === 'function') u(); } catch (e) { console.warn(e); } });
     const got = new Set();
-    const arrived = name => { got.add(name); if ((S.mode === 'connecting' || S.mode === 'stalled') && got.size === COLLS.length + 1) { S.mode = 'ready'; clearTimeout(loadTimer); } schedule(); };
+    const arrived = name => { got.add(name); if ((S.mode === 'connecting' || S.mode === 'stalled') && got.size === COLLS.length + 1) { S.mode = 'ready'; clearTimeout(loadTimer); } schedule(); numberReceipts(); };
     unsubs = COLLS.map(name => db.collection(name).onSnapshot(snap => {
       const m = new Map();
       for (const d of snap.docs) { const v = d.data(); if (v) m.set(d.id, { ...v, id: d.id }); }
       S[name] = m;
+      if (name === 'payments') S.paymentsComplete = !(snap.metadata && snap.metadata.fromCache); // B-12: never number from a cached, partial list
       arrived(name);
     }, onDbError));
     unsubs.push(db.doc('settings/main').onSnapshot(d => { S.settings = { ...DEFAULTS, ...(d.exists ? d.data() : {}) }; arrived('settings'); }, onDbError));
