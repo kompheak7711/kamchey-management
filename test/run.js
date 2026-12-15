@@ -210,6 +210,10 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
   const overflow = async () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   console.log('Phone overflow home:', await overflow());
   for (const h of ['loan-lex4', 'titles', 'borrower-bexsophea', 'payments', 'reports', 'more']) { await page.evaluate(h => { location.hash = h; }, h); await page.waitForTimeout(100); console.log('Phone overflow', h, await overflow()); }
+  // And at 320 px, every page: a small phone, or a 1280 px screen zoomed to 400 % (B-02).
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const h of ['home', 'loans', 'titles', 'borrowers', 'payments', 'reports', 'more', 'loan-lex1', 'loan-lex2', 'loan-lex4', 'borrower-bexsophea', 'borrower-bexrithy']) { await page.evaluate(h => { location.hash = h; }, h); await page.waitForTimeout(100); console.log('Phone overflow 320 px', h, await overflow()); }
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => { location.hash = 'loan-lex4'; }); await page.waitForTimeout(100);
   await page.screenshot({ path: out + '/loan-phone.png', fullPage: true });
   await page.click('.head-actions [data-act=pay]'); await page.waitForTimeout(100);
@@ -1490,6 +1494,127 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     const fus = await axAll(page, '#view .list summary[aria-label^="Follow-up"]');
     named('Loan page: follow-up menus', fus, x => /\d{4}/.test(x));
     check('B-07 repeated buttons and row menus name their borrower or loan, and the rows are lists for screen readers', !bad.length, bad.slice(0, 6).join('; '));
+    await ctx.close();
+  });
+
+
+  // 11. Narrow screens and phone navigation (audit 2 rows B-02, B-03, B-27, B-29, and two leftovers of PR 8).
+  const PAGES = ['home', 'loans', 'titles', 'borrowers', 'payments', 'reports', 'more', 'loan-lex1', 'loan-lex2', 'loan-lex4', 'borrower-bexsophea', 'borrower-bexrithy'];
+  await attempt('B-02 at 320 px every screen fits: no sideways scroll, and the header icons and every bottom tab label show in full', async () => {
+    ({ ctx, page } = await open({ viewport: { width: 320, height: 640 } }));
+    const bad = [];
+    for (const h of PAGES) {
+      await go(page, h);
+      const r = await page.evaluate(() => {
+        const vw = document.documentElement.clientWidth, name = e => '<' + e.localName + (typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\s+/)[0] : '') + '>';
+        const out = [...document.querySelectorAll('body *')].filter(e => e.getClientRects().length && !e.closest('.table-wrap, dialog:not([open]), .sr-only') && getComputedStyle(e).visibility !== 'hidden')
+          .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.right > vw + 0.5 || r.left < -0.5); }).map(name);
+        const cut = [...document.querySelectorAll('.tab span, .top-right > *')].filter(e => e.getClientRects().length).filter(e => {
+          const r = e.getBoundingClientRect(), box = (e.closest('.tab') || e).getBoundingClientRect();
+          return r.left < Math.max(0, box.left) - 0.5 || r.right > Math.min(vw, box.right) + 0.5;
+        }).map(e => e.textContent.trim() || e.getAttribute('aria-label') || name(e));
+        return { scroll: document.documentElement.scrollWidth - vw, out: [...new Set(out)].slice(0, 4), cut };
+      });
+      if (r.scroll > 0 || r.out.length || r.cut.length) bad.push(`#${h}: ${r.scroll} px sideways, sticking out ${r.out.join(' ') || 'none'}, cut ${r.cut.join(', ') || 'none'}`);
+    }
+    check('B-02 at 320 px every screen fits: no sideways scroll, and the header icons and every bottom tab label show in full', !bad.length, bad.slice(0, 5).join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-03 on phones the header’s Reports and Settings links mark the open screen, visibly and with aria-current, and show their names when there is room', async () => {
+    const bad = [];
+    for (const width of [320, 390, 500, 560]) {
+      ({ ctx, page } = await open({ viewport: { width, height: 800 } }));
+      for (const h of ['reports', 'more', 'home']) {
+        await go(page, h); await page.mouse.move(0, 0); await page.evaluate(() => document.activeElement && document.activeElement.blur());
+        const icons = await page.evaluate(() => [...document.querySelectorAll('.top-right a.icon-btn')].filter(a => a.getClientRects().length).map(a => {
+          const cs = getComputedStyle(a), l = a.querySelector('.icon-label'), r = a.getBoundingClientRect();
+          return { to: a.getAttribute('href').slice(1), current: a.getAttribute('aria-current'), look: [cs.color, cs.backgroundColor, cs.boxShadow].join(' / '), label: l && l.getClientRects().length ? l.textContent : '', inView: r.left >= 0 && r.right <= innerWidth };
+        }));
+        if (icons.length !== 2) { bad.push(`${width}px #${h}: ${icons.length} header icons`); continue; }
+        const [a, b] = icons;
+        for (const x of icons) {
+          if ((x.current === 'page') !== (x.to === h)) bad.push(`${width}px #${h}: ${x.to} aria-current="${x.current}"`);
+          if (!x.inView) bad.push(`${width}px #${h}: ${x.to} is off screen`);
+          if (width >= 500 && x.label !== { reports: 'Reports', more: 'Settings' }[x.to]) bad.push(`${width}px: no “${x.to}” label beside its icon`);
+        }
+        if (h !== 'home' && a.look === b.look) bad.push(`${width}px #${h}: the open screen's icon looks the same as the other (${a.look})`);
+        if (h === 'home' && a.look !== b.look) bad.push(`${width}px #home: an icon is marked though neither screen is open`);
+      }
+      await ctx.close();
+    }
+    check('B-03 on phones the header’s Reports and Settings links mark the open screen, visibly and with aria-current, and show their names when there is room', !bad.length, bad.slice(0, 5).join('; '));
+  });
+
+  await attempt('B-27 a More menu with no room below opens upward, never under the tab bar, opens downward when there is room, and Tab out of it closes it', async () => {
+    ({ ctx, page } = await open({ viewport: { width: 390, height: 844 } }));
+    const bad = [];
+    const openMenu = async which => { const s = page.locator('#view details.menu-wrap > summary')[which](); await s.scrollIntoViewIfNeeded(); await s.focus(); await page.keyboard.press('Enter'); await settle(page); };
+    const where = () => page.evaluate(() => {
+      const m = document.querySelector('#view details.menu-wrap[open]'); if (!m) return null;
+      const r = m.querySelector('.menu').getBoundingClientRect(), s = m.querySelector('summary').getBoundingClientRect(), t = document.querySelector('.tabs').getBoundingClientRect(), hd = document.querySelector('.top').getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), below: r.top >= s.bottom, tabTop: Math.round(t.top), headBottom: Math.round(hd.bottom) };
+    });
+    const isOpen = () => page.evaluate(() => !!document.querySelector('#view details.menu-wrap[open]'));
+    for (const h of ['payments', 'loan-lex4']) {
+      await go(page, h);
+      await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await settle(page);
+      await openMenu('last');
+      const g = await where();
+      if (!g || g.bottom > g.tabTop || g.top < g.headBottom) bad.push(`#${h} last row: ${JSON.stringify(g)}`);
+      const n = await page.evaluate(() => document.querySelectorAll('#view details.menu-wrap[open] .menu button').length);
+      for (let i = 0; i <= n; i++) await page.keyboard.press('Tab');
+      await settle(page, 60);
+      if (await isOpen()) { bad.push(`#${h}: Tab out of the menu leaves it open`); await page.keyboard.press('Escape'); }
+      await openMenu('last'); await page.keyboard.press('Shift+Tab'); await settle(page, 60);
+      if (await isOpen()) { bad.push(`#${h}: Shift+Tab out of the menu leaves it open`); await page.keyboard.press('Escape'); }
+    }
+    await go(page, 'payments'); await openMenu('first');
+    const g = await where();
+    if (!g || !g.below || g.bottom > g.tabTop) bad.push(`#payments first row: ${JSON.stringify(g)}`);
+    check('B-27 a More menu with no room below opens upward, never under the tab bar, opens downward when there is room, and Tab out of it closes it', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-29 from 561 to 640 px all seven tabs are on screen, none cut off or scrolled away', async () => {
+    ({ ctx, page } = await open({ viewport: { width: 561, height: 800 } }));
+    const bad = [];
+    for (let w = 561; w <= 640; w++) {
+      await page.setViewportSize({ width: w, height: 800 });
+      const r = await page.evaluate(() => {
+        const t = document.querySelector('.tabs'), box = t.getBoundingClientRect(), right = Math.min(box.right, innerWidth);
+        const tabs = [...t.querySelectorAll('.tab')].filter(x => x.getClientRects().length);
+        return { n: tabs.length, cut: tabs.filter(x => { const r = x.getBoundingClientRect(); return r.right > right + 0.5 || r.left < box.left - 0.5; }).map(x => x.textContent.trim()), scroll: t.scrollWidth - t.clientWidth };
+      });
+      if (r.n !== 7 || r.cut.length || r.scroll > 0) bad.push(`${w}px: ${r.n} tabs, cut ${r.cut.join(', ') || 'none'}, ${r.scroll} px scrolled away`);
+    }
+    check('B-29 from 561 to 640 px all seven tabs are on screen, none cut off or scrolled away', !bad.length, `${bad.length} widths fail, e.g. ${bad.slice(0, 3).join('; ')}`);
+    await ctx.close();
+  });
+
+  await attempt('PR 8 leftover: the Borrowers “In arrears” chip uses the Loans rule (late interest only)', async () => {
+    ({ ctx, page } = await open());
+    await go(page, 'loans'); await page.click('[data-act=loan-filter][data-v=behind]'); await settle(page);
+    const late = await page.evaluate(() => [...new Set([...document.querySelectorAll('#view .list .row-title')].map(x => x.firstChild.textContent.trim()))].sort().join(', '));
+    await go(page, 'borrowers');
+    const chips = await page.evaluate(() => [...document.querySelectorAll('#view .list .row')].filter(r => [...r.querySelectorAll('.chip')].some(c => c.textContent.trim() === 'In arrears')).map(r => r.querySelector('.row-title').textContent.trim()).sort().join(', '));
+    await go(page, 'borrower-bexmalis');
+    const malis = await page.evaluate(() => [...document.querySelectorAll('.detail-id .chip')].map(c => c.textContent.trim()).join(', '));
+    check('PR 8 leftover: the Borrowers “In arrears” chip uses the Loans rule (late interest only)', late && chips === late && !malis.includes('In arrears'), `Loans “In arrears”: ${late} | Borrowers with the chip: ${chips} | Malis Kim's page: ${malis || 'no chip'}`);
+    await ctx.close();
+  });
+
+  await attempt('PR 8 leftover: on a borrower page, interest due today says “Due today”, not “In arrears”', async () => {
+    ({ ctx, page } = await open());
+    await page.evaluate(async () => {
+      const db = await window.claude.use('db'), at = '2026-10-27T00:00:00.000Z';
+      await db.doc('borrowers/btest').set({ name: 'Test Borrower (example)', phone: '', phone2: '', address: '', idNumber: '', guarantorName: '', guarantorPhone: '', notes: '', createdAt: at, updatedAt: at, example: true });
+      await db.doc('loans/ltest').set({ number: 9, borrowerId: 'btest', startDate: '2026-09-27', principal: 1000, rate: 0.02, termMonths: 6, notes: '', createdAt: at, updatedAt: at, example: true }); // first interest due today
+    });
+    await settle(page);
+    const look = async h => { await go(page, h); return page.evaluate(() => { const f = [...document.querySelectorAll('.facts .fact')].find(x => x.querySelector('dt').textContent === 'Interest overdue'); return { chips: [...document.querySelectorAll('.detail-id .chip')].map(c => c.textContent.trim()).join(', '), owed: f.querySelector('.fact-num').textContent, sub: f.querySelector('.fact-sub').textContent }; }); };
+    const due = await look('borrower-btest'), late = await look('borrower-bexrithy');
+    check('PR 8 leftover: on a borrower page, interest due today says “Due today”, not “In arrears”', due.owed !== '$0' && due.sub === 'Due today' && !due.chips.includes('In arrears') && late.sub === 'In arrears' && late.chips.includes('In arrears'), JSON.stringify({ dueToday: due, late }));
     await ctx.close();
   });
 
