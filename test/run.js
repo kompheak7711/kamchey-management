@@ -286,11 +286,11 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     check('A-01 a filter button keeps focus after the list redraws', f.act === 'loan-filter' && f.key === 'behind', said(f));
   });
   await attempt('A-01 focus stays on the same row when data syncs', async () => {
-    await page.focus('.list a.row[href="#loan-lex2"]');
+    await page.focus('.list a.row[href="#loan-lex4"]'); // in arrears (L-002 is past maturity with its interest paid: not in arrears, B-05)
     await page.evaluate(() => document.activeElement.setAttribute('data-stale', ''));
-    await sync(page, 'borrowers/bexmalis'); await settle(page);
+    await sync(page, 'borrowers/bexrithy'); await settle(page);
     const f = await focused(page);
-    check('A-01 focus stays on the same row when data syncs', f.href === '#loan-lex2' && !f.stale, said(f));
+    check('A-01 focus stays on the same row when data syncs', f.href === '#loan-lex4' && !f.stale, said(f));
   });
   await attempt('A-01 saving a payment puts focus back on the button that opened the form', async () => {
     await go(page, 'loan-lex4');
@@ -326,9 +326,10 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
   // The same on the v1.1 parts: Today view, reminders, receipts, follow-ups and Settings.
   await attempt('A-01 Today view: an aging tile opens Loans with focus on its heading', async () => {
     await go(page, 'home');
-    await press(page, 'a.age.a2'); await settle(page);
+    const v = await page.evaluate(() => (document.querySelector('a.age') || { dataset: {} }).dataset.v); // the first tile with loans
+    await press(page, 'a.age'); await settle(page);
     const f = await focused(page), filter = await page.evaluate(() => (document.querySelector('[data-act=loan-filter][aria-pressed=true]') || {}).dataset);
-    check('A-01 Today view: an aging tile opens Loans with focus on its heading', f.tag === 'H1' && f.text === 'Loans' && filter && filter.v === 'behind', said(f));
+    check('A-01 Today view: an aging tile opens Loans with focus on its heading', f.tag === 'H1' && f.text === 'Loans' && filter && filter.v === v && /^late[123]$/.test(v), `${said(f)}, filter ${filter && filter.v}`); // B-26: the tile's own loans
   });
   await attempt('A-01 Today view: Record payment on an action row puts focus back on that button', async () => {
     await go(page, 'home');
@@ -621,7 +622,7 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     await go(page, 'home');
     const kpis = await pageText('[aria-label=Today] .kpi'), aging = await pageText('.age');
     const rithy = await page.evaluate(() => { const row = [...document.querySelectorAll('.row.stubbed')].find(r => r.textContent.includes('L-004') && r.textContent.includes('overdue since')); return row ? [...row.querySelectorAll('.row-btns a, .row-btns button')].map(b => b.getAttribute('href') || b.dataset.act).join(' ') : ''; });
-    const ok = kpis.slice(0, 3).join(' | ') === 'Interest due today $0 Nothing due today | Due in the next 7 days $200 1 loan | Interest overdue $400 2 loans in arrears'
+    const ok = kpis.slice(0, 3).join(' | ') === 'Interest due today $0 Nothing due today | Due in the next 7 days $200 1 loan | Interest overdue $400 1 loan in arrears'
       && aging.join(' | ') === '1–30 days late $0 None | 31–60 days late $400 1 loan | 61+ days late $0 None' && rithy === 'tel:017888999 remind pay';
     check('v1.1 Today view: due today, next 7 days, overdue by days late, and Call, Remind and Record payment on each row', ok, `${kpis.slice(0, 3).join(' | ')} / ${aging.join(' | ')} / ${rithy}`);
   });
@@ -1345,6 +1346,150 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     ({ ctx, page } = await open()); await go(page, 'more');
     const ph = await page.getAttribute('#s-biz', 'placeholder');
     check('Privacy: the business name box suggests “Your business name”, not a lender’s name', ph === 'Your business name', `placeholder "${ph}"`);
+    await ctx.close();
+  });
+
+
+  // 10. Today view tells one story (audit 2 rows B-04, B-05, B-06, B-26, B-25, B-07).
+  // A made-up loan, past maturity with interest overdue (the seed has none): matured 10 Apr 2026, nothing ever paid.
+  const addLatePast = p => p.evaluate(async () => {
+    const db = await window.claude.use('db'), at = '2026-10-27T00:00:00.000Z';
+    await db.doc('borrowers/btest').set({ name: 'Test Borrower (example)', phone: '', phone2: '', address: '', idNumber: '', guarantorName: '', guarantorPhone: '', notes: '', createdAt: at, updatedAt: at, example: true });
+    await db.doc('loans/ltest').set({ number: 9, borrowerId: 'btest', startDate: '2026-01-10', principal: 1000, rate: 0.02, termMonths: 3, notes: '', createdAt: at, updatedAt: at, example: true });
+  });
+  // Today's numbers as shown: the cards, the tiles, the past-maturity line and the Action required list.
+  const today = p => p.evaluate(() => {
+    const t = s => (s || '').replace(/\s+/g, ' ').trim(), num = s => Number(String(s).replace(/[^\d.]/g, '')) || 0;
+    const card = label => [...document.querySelectorAll('[aria-label=Today] .kpi')].find(k => k.querySelector('.kpi-label').textContent.startsWith(label));
+    const tiles = [...document.querySelectorAll('.age')].map(a => ({ amt: num(a.querySelector('.age-num').textContent), n: num(a.querySelector('.age-sub').textContent), link: a.localName === 'a' && a.hasAttribute('href'), focusable: a.tabIndex >= 0, v: a.dataset.v || '' }));
+    const sec = h => [...document.querySelectorAll('#view section')].find(x => x.querySelector('h2') && x.querySelector('h2').textContent.startsWith(h));
+    const over = card('Interest overdue'), soon = card('Due in the next');
+    const act = sec('Action required'), up = sec('Upcoming interest') || sec('Due in the next');
+    return {
+      overAmt: num(over.querySelector('.kpi-num').textContent), overSub: t(over.querySelector('.kpi-sub').textContent), tiles,
+      pastLine: t([...document.querySelectorAll('#view p')].map(x => x.textContent).find(x => /past maturity$/.test(x.trim()))),
+      soonLabel: t(soon.querySelector('.kpi-label').textContent), soonAmt: num(soon.querySelector('.kpi-num').textContent), soonSub: t(soon.querySelector('.kpi-sub').textContent),
+      upHead: t(up.querySelector('h2').textContent), upSum: num((up.querySelector('.sec-head p') || {}).textContent), upRows: [...up.querySelectorAll('.list > .row')].map(r => t(r.querySelector('.row-sub').textContent)),
+      actCount: t(act.querySelector('.sec-head p').textContent), actRows: [...act.querySelectorAll('.list > .row')].map(r => ({ loan: t(r.querySelector('.loan-no').textContent), chips: [...r.querySelectorAll('.chip')].map(c => t(c.textContent)), pay: r.querySelectorAll('[data-act=pay]').length, remind: r.querySelectorAll('[data-act=remind]').length })),
+    };
+  });
+  // The rows the Loans screen lists, by loan number.
+  const loanList = p => p.evaluate(() => [...document.querySelectorAll('#view .list .loan-no')].map(x => x.textContent.trim()).sort().join(' '));
+  // Accessible names and roles of everything matching sel, as Chrome gives them to screen readers.
+  const axAll = async (p, sel) => {
+    const cdp = p.__cdp || (p.__cdp = await p.context().newCDPSession(p));
+    const { root } = await cdp.send('DOM.getDocument', { depth: -1 });
+    const { nodeIds } = await cdp.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector: sel });
+    const out = [];
+    for (const nodeId of nodeIds) { const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false }); const n = nodes[0]; out.push({ role: n.role && n.role.value, name: (n.name && n.name.value) || '' }); }
+    return out;
+  };
+
+  await attempt('B-04 on Today and Payments the borrower’s name looks like a link without hovering, and keeps its 44 px tap area', async () => {
+    const bad = [];
+    for (const width of [390, 1280]) {
+      ({ ctx, page } = await open({ viewport: { width, height: 900 } }));
+      for (const h of ['home', 'payments']) {
+        await go(page, h); await page.mouse.move(0, 0);
+        const r = await page.evaluate(() => {
+          const ref = document.createElement('a'); ref.href = '#'; ref.textContent = 'x'; document.querySelector('#view').append(ref);
+          const linkColor = getComputedStyle(ref).color; ref.remove(); // the page's own link colour
+          return [...document.querySelectorAll('#view .row-title a:not(.row-cover)')].map(a => { const cs = getComputedStyle(a), row = getComputedStyle(a.closest('.row-title')); return { name: a.textContent.trim(), underline: cs.textDecorationLine.includes('underline'), color: cs.color, link: cs.color === linkColor, plain: cs.color === row.color, h: a.getBoundingClientRect().height }; });
+        });
+        if (!r.length) bad.push(`${width}px #${h}: no name links`);
+        for (const x of r) if (!x.underline || !x.link || x.plain || (width === 390 && x.h < 43.5)) bad.push(`${width}px #${h} "${x.name}": ${JSON.stringify(x)}`);
+      }
+      await ctx.close();
+    }
+    check('B-04 on Today and Payments the borrower’s name looks like a link without hovering, and keeps its 44 px tap area', !bad.length, bad.slice(0, 4).join('; '));
+  });
+
+  await attempt('B-05 “In arrears” means late interest only: the card equals the sum of the tiles, the Loans filter lists the same loans, and a loan past maturity has its own line', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    for (const [what, prep, past] of [['the example loans', null, 1], ['with a loan also past maturity and late', addLatePast, 2]]) {
+      if (prep) { await prep(page); await settle(page); }
+      await go(page, 'home');
+      const d = await today(page);
+      const tilesAmt = d.tiles.reduce((s, x) => s + x.amt, 0), tilesN = d.tiles.reduce((s, x) => s + x.n, 0);
+      const cardN = Number((d.overSub.match(/^(\d+) loans? in arrears$/) || [])[1] || 0);
+      await go(page, 'loans'); await page.click('[data-act=loan-filter][data-v=behind]'); await settle(page);
+      const arrears = await loanList(page), count = await page.evaluate(() => Number(document.querySelector('[data-v=behind] .count').textContent));
+      if (d.overAmt !== tilesAmt || cardN !== tilesN || count !== tilesN || arrears.includes('L-002') || d.pastLine !== `${past} loan${past > 1 ? 's' : ''} past maturity`) bad.push(`${what}: card $${d.overAmt} "${d.overSub}", tiles $${tilesAmt} ${tilesN} loans, In arrears ${count}: ${arrears}, line "${d.pastLine}"`);
+    }
+    check('B-05 “In arrears” means late interest only: the card equals the sum of the tiles, the Loans filter lists the same loans, and a loan past maturity has its own line', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-06 Action required has one row per loan: a loan past maturity with late interest shows once, with both chips and one set of buttons; the count counts loans', async () => {
+    ({ ctx, page } = await open());
+    await addLatePast(page); await settle(page); await go(page, 'home');
+    const d = await today(page), rows = d.actRows, mine = rows.filter(r => r.loan === 'L-009');
+    const loans = new Set(rows.map(r => r.loan));
+    const ok = mine.length === 1 && mine[0].chips.some(c => /past maturity$/.test(c)) && mine[0].chips.some(c => /days overdue$/.test(c)) && mine[0].pay === 1 && mine[0].remind === 1
+      && loans.size === rows.length && d.actCount === `${loans.size} loans`;
+    check('B-06 Action required has one row per loan: a loan past maturity with late interest shows once, with both chips and one set of buttons; the count counts loans', ok, JSON.stringify({ count: d.actCount, rows }));
+    await ctx.close();
+  });
+
+  await attempt('B-26 each aging tile opens only its own loans, and a tile that shows “None” is plain text', async () => {
+    ({ ctx, page } = await open());
+    await addLatePast(page); await settle(page);
+    const bad = [];
+    await go(page, 'home');
+    const tiles = (await today(page)).tiles;
+    for (const [i, want] of [[1, 'L-004'], [2, 'L-009']]) {
+      if (!tiles[i].link) { bad.push(`tile ${i + 1} is not a link`); continue; }
+      await go(page, 'home'); await page.click(`.age.a${i + 1}`); await settle(page);
+      const got = await loanList(page);
+      if (got !== want) bad.push(`tile ${i + 1} opens ${got || 'nothing'}, not ${want}`);
+    }
+    if (tiles[0].n !== 0 || tiles[0].link || tiles[0].focusable) bad.push(`the “None” tile: ${JSON.stringify(tiles[0])}`);
+    check('B-26 each aging tile opens only its own loans, and a tile that shows “None” is plain text', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-25 “due soon” is 7 days on the card and the list, said in the same words, with the same loans and amount', async () => {
+    ({ ctx, page } = await open());
+    await go(page, 'home');
+    const d = await today(page);
+    const n = Number((d.soonSub.match(/^(\d+) loans?$/) || [])[1] || 0);
+    const days = d.upRows.map(x => Number((x.match(/\(in (\d+) days?\)|\((tomorrow)\)/) || [])[1] || (/tomorrow/.test(x) ? 1 : 99)));
+    const ok = d.soonLabel === 'Due in the next 7 days' && d.upHead === d.soonLabel && n === d.upRows.length && d.soonAmt === d.upSum && days.every(x => x <= 7);
+    check('B-25 “due soon” is 7 days on the card and the list, said in the same words, with the same loans and amount', ok, JSON.stringify({ card: [d.soonLabel, d.soonAmt, d.soonSub], list: [d.upHead, d.upSum, d.upRows] }));
+    await ctx.close();
+  });
+
+  await attempt('B-07 repeated buttons and row menus name their borrower or loan, and the rows are lists for screen readers', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    const named = (what, xs, test) => {
+      const names = xs.map(x => x.name);
+      if (!names.length) bad.push(`${what}: none found`);
+      names.filter(x => !test(x)).slice(0, 2).forEach(x => bad.push(`${what}: "${x}" names no borrower or loan`));
+      const dup = names.filter((x, i) => names.indexOf(x) !== i);
+      if (dup.length) bad.push(`${what}: "${dup[0]}" twice in one list`);
+    };
+    const whose = x => /\(example\)|L-\d{3}|EX-/.test(x);
+    await go(page, 'home');
+    for (const [h, i] of [['Action required', 1], ['Due in the next', 2]]) {
+      const sec = `#view section:nth-of-type(${i + 1})`;
+      for (const [what, sel] of [['Call', 'a[href^="tel:"].btn'], ['Remind', '[data-act=remind]'], ['Record payment', '[data-act=pay]'], ['Mark as returned', '[data-act=return-title]']]) {
+        const xs = await axAll(page, `${sec} .row-btns ${sel}`);
+        if (xs.length) named(`${h}: ${what}`, xs, whose);
+      }
+      const list = await axAll(page, `${sec} .list`), items = await axAll(page, `${sec} .list > .row`);
+      if (list.length !== 1 || list[0].role !== 'list' || !items.length || items.some(x => x.role !== 'listitem')) bad.push(`${h}: not a list (${JSON.stringify(list)}, ${items.map(x => x.role).join(',')})`);
+    }
+    await go(page, 'payments');
+    named('Payments: row menus', await axAll(page, '#view .list summary'), whose);
+    const pl = await axAll(page, '#view .list'), pi = await axAll(page, '#view .list > .row');
+    if (pl.some(x => x.role !== 'list') || pi.some(x => x.role !== 'listitem')) bad.push('Payments: rows are not lists');
+    await go(page, 'loan-lex4');
+    named('Loan page: payment menus', await axAll(page, '#view .list summary[aria-label^="Payment"]'), x => /\d{4}/.test(x));
+    const fus = await axAll(page, '#view .list summary[aria-label^="Follow-up"]');
+    named('Loan page: follow-up menus', fus, x => /\d{4}/.test(x));
+    check('B-07 repeated buttons and row menus name their borrower or loan, and the rows are lists for screen readers', !bad.length, bad.slice(0, 6).join('; '));
     await ctx.close();
   });
 
