@@ -424,6 +424,29 @@ input, select, textarea { min-height: 44px; }
   .row-btns .btn { flex: 1 1 auto; }
 }
 
+/* ---- Audit PR 3 (Dec 2026): phone links, touch targets, loading time limit ---- */
+/* A-13: a list row with a phone link: the name link covers the whole row (a link can't hold another link), the phone sits on top. */
+.row-linked { position: relative; }
+.row-linked:hover { background: var(--sunk); }
+.row-cover { color: inherit; text-decoration: none; }
+.row-title a.row-cover:hover { text-decoration: none; }
+.row-cover::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.row-cover:focus-visible { outline: none; }
+.row-linked:has(.row-cover:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row-linked .tel { position: relative; z-index: 1; }
+.tel { white-space: nowrap; } /* a phone number stays on one line */
+/* A-10 */
+.notice.stalled { display: flex; gap: 10px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+/* A-14: at phone width every control is at least 44 px high. Small links get the height as padding, taken back by a
+   negative margin, so nothing on screen moves; the language switch grows. */
+@media (max-width: 560px) {
+  .brand { padding-block: 6px; margin-block: -6px; }
+  .crumbs a { padding-block: 11.5px; margin-block: -11.5px; }
+  .row-title a { padding-block: 10px; margin-block: -10px; }
+  .row-sub a:not(.tel), .detail-id .row-sub a.tel, .contact a.tel, .infobox a.tel, .sec-head p a { display: inline-block; padding-block: 12.5px; margin-block: -12.5px; position: relative; z-index: 1; }
+  .seg label { min-height: 44px; }
+}
+
 /* ---- Audit fixes on v1.1 parts (Dec 2026): whole focus rings, field borders ---- */
 /* The tab strip scrolls sideways, so it keeps room for the ring; on phones the ring sits inside each tab of the bottom bar. */
 @media (min-width: 561px) { .tabs { padding: 4px; margin: -4px; } }
@@ -458,8 +481,8 @@ input, select, textarea { min-height: 44px; }
       <div class="top-right">
         <div class="top-actions w">
           <button class="btn hide-phone" type="button" id="hdr-pay" data-act="pay"><i data-icon="banknote"></i>Record payment</button>
-          <button class="btn primary hide-phone" type="button" id="hdr-loan" data-act="new-loan"><i data-icon="plus"></i>New loan</button>
-          <details class="menu-wrap show-phone"><summary class="btn primary" aria-label="Create new"><i data-icon="plus"></i>New</summary>
+          <button class="btn hide-phone" type="button" id="hdr-loan" data-act="new-loan"><i data-icon="plus"></i>New loan</button>
+          <details class="menu-wrap show-phone"><summary class="btn" aria-label="Create new"><i data-icon="plus"></i>New</summary>
             <div class="menu"><button type="button" data-act="new-loan"><i data-icon="wallet"></i>New loan</button><button type="button" data-act="pay"><i data-icon="banknote"></i>Record payment</button><button type="button" data-act="new-borrower"><i data-icon="user-plus"></i>Add borrower</button></div></details>
         </div>
         <a class="icon-btn show-phone" href="#reports" aria-label="Reports"><i data-icon="chart"></i></a>
@@ -725,6 +748,8 @@ const Engine = (() => {
   // ---------- contact, reminders and follow-ups ----------
   const plainName = n => String(n || '').replace(/ \(example\)$/, '');
   const telNum = p => String(p || '').replace(/[^\d+]/g, '');
+  // A phone number as a tel: link (text that isn't a number, like a Telegram name, stays text).
+  const telLink = p => (telNum(p).replace(/\D/g, '').length >= 6 ? `<a class="tel" href="tel:${esc(telNum(p))}">${esc(p)}</a>` : esc(p));
   const tgHandle = b => { const m = [b && b.phone2, b && b.phone].join(' ').match(/(?:t\.me\/|@)([A-Za-z][A-Za-z0-9_]{3,31})/); return m ? m[1] : ''; };
   const fmtDateKm = s => { if (!Engine.isDate(s)) return ''; const [y, m, d] = s.split('-'); return `${d}/${m}/${y}`; };
   const tplText = key => (S.settings[key] && String(S.settings[key]).trim()) || TPL[key];
@@ -864,11 +889,11 @@ const Engine = (() => {
     if (num) btns.push(`<a class="btn small" href="tel:${esc(num)}">${ico('phone')}Call</a>`);
     if (a.remind) btns.push(`<button class="btn small w" type="button" data-act="remind" data-loan="${a.loanId}">${ico('send')}Remind</button>`);
     if (a.pay) btns.push(`<button class="btn small w" type="button" data-act="pay" data-loan="${a.loanId}">${ico('banknote')}Record payment</button>`);
-    if (a.returnId) btns.push(`<button class="btn small primary w" type="button" data-act="return-title" data-id="${a.returnId}">${ico('file-check')}Mark as returned</button>`);
+    if (a.returnId) btns.push(`<button class="btn small w" type="button" data-act="return-title" data-id="${a.returnId}">${ico('file-check')}Mark as returned</button>`);
     const lead = a.stub || `<div class="row-ico ${a.tone}">${ico(a.icon)}</div>`;
     return `<div class="row stubbed">${lead}
       <div class="row-main"><div class="row-title"><a href="#loan-${a.loanId}">${esc(b.name || 'Unknown borrower')}</a> <span class="loan-no">${a.no}</span></div>
-        <div class="row-sub">${a.text}${b.phone ? ` · ${esc(b.phone)}` : ''}</div>
+        <div class="row-sub">${a.text}${b.phone ? ` · ${telLink(b.phone)}` : ''}</div>
         ${a.chips ? `<div class="row-chips">${a.chips}</div>` : ''}
         ${btns.length ? `<div class="row-btns">${btns.join('')}</div>` : ''}</div>
       ${a.side || ''}</div>`;
@@ -1058,7 +1083,7 @@ const Engine = (() => {
         <div class="detail-id">
           <div class="eyebrow">Loan ${loanNo(l)}</div>
           <h1>${esc((b && b.name) || 'Unknown borrower')}</h1>
-          <div class="row-sub">${b && b.phone ? `${esc(b.phone)} · ` : ''}${b ? `<a href="#borrower-${b.id}">View borrower</a>` : ''}</div>
+          <div class="row-sub">${b && b.phone ? `${telLink(b.phone)} · ` : ''}${b ? `<a href="#borrower-${b.id}">View borrower</a>` : ''}</div>
           <div class="row-chips">${statusChips(c)}</div>
         </div>
         <div class="head-actions w">
@@ -1077,7 +1102,7 @@ const Engine = (() => {
       ${fuSection(M, l, c)}
       <section>
         <div class="sec-head"><h2>Collateral</h2><button class="btn small w" type="button" data-act="add-title" data-loan="${l.id}">${ico('plus')}Add collateral</button></div>
-        ${titles.length ? `<div class="stack">${titles.map(t => titleCard(t, M, false)).join('')}</div>` : '<div class="calm">No collateral recorded for this loan.</div>'}
+        ${titles.length ? `<div class="stack">${titles.map((t, i) => titleCard(t, M, false, i === titles.findIndex(x => readyToReturn(x, M)))).join('')}</div>` : '<div class="calm">No collateral recorded for this loan.</div>'}
       </section>
       <section>
         <div class="sec-head"><h2>Payments</h2><p>Interest ${money(c.interestPaid)} · principal ${money(c.repaid)}</p></div>
@@ -1086,7 +1111,7 @@ const Engine = (() => {
       </section>
       <section>
         <div class="sec-head"><h2>Interest schedule</h2><p>${ruleText}</p></div>
-        <div class="table-wrap"><table class="sched">
+        <div class="table-wrap"><table class="sched"><caption class="sr-only" id="sched-cap">Interest schedule, loan ${loanNo(l)}</caption>
           <thead><tr><th>No.</th><th>Period</th><th class="num">Opening balance</th><th class="num">Interest</th><th>Status</th></tr></thead>
           <tbody>${sched.map(p => `<tr class="${p.state}"><td class="c-n">${p.n}</td><td class="c-period">${fmtDate(p.start)} – ${fmtDate(p.due)}${p.partial ? ' (partial month)' : ''}</td><td class="num c-bal">${money(p.balance)}</td><td class="num c-int">${money(p.interest)}</td><td class="c-status">${periodChip(p, c.asOf)}</td></tr>`).join('')}</tbody>
         </table></div>
@@ -1109,7 +1134,7 @@ const Engine = (() => {
             ${f.note ? `<div class="row-sub">${esc(f.note)}</div>` : ''}
             ${st ? `<div class="row-chips">${promiseChip(f, st)}</div>` : ''}</div>
           <div class="row-side pay-side">${dotsMenu('Follow-up actions', menuItem('edit-fu', f.id, 'Edit follow-up', 'pencil') + '<hr>' + menuItem('del-fu', f.id, 'Delete follow-up', 'trash', true))}</div></div>`;
-      }).join('')}</div>` : `<div class="calm">No calls, visits or promises noted yet.${num ? ` Phone: ${esc(b.phone)}.` : ''}</div>`}
+      }).join('')}</div>` : `<div class="calm">No calls, visits or promises noted yet.${num ? ` Phone: ${telLink(b.phone)}.` : ''}</div>`}
     </section>`;
   }
 
@@ -1121,11 +1146,11 @@ const Engine = (() => {
       ${canAdd ? `<label class="btn small file-btn w" for="ph-${t.id}">${ico('camera')}Add photo<input type="file" id="ph-${t.id}" accept="image/*" multiple data-photo="${t.id}"></label>` : ''}</div>`;
   }
 
-  function titleCard(t, M, showLoan) {
+  function titleCard(t, M, showLoan, main = false) {
     const l = S.loans.get(t.loanId), c = l && M.calc.get(l.id), b = l && S.borrowers.get(l.borrowerId);
     const returned = t.status === 'Returned';
     const ready = readyToReturn(t, M);
-    const state = returned ? chip(`Returned ${fmtDate(t.returnedDate)}`) : ready ? chip('Ready to return', 'accent') : chip('Held', 'good');
+    const state = returned ? chip(`Returned ${fmtDate(t.returnedDate)}`) : ready ? chip('Ready to return', 'accent') : chip('Held');
     const value = Number(t.value) || 0;
     const kv = [
       ['Property type', [t.kind, t.docType].filter(Boolean).map(esc).join(' · ')],
@@ -1147,7 +1172,7 @@ const Engine = (() => {
       ${photoStrip(t)}
       <div class="card-actions w">
         ${returned ? `<button class="btn small" type="button" data-act="unreturn-title" data-id="${t.id}">${ico('undo')}Undo return</button>`
-          : `<button class="btn small ${ready ? 'primary' : ''}" type="button" data-act="return-title" data-id="${t.id}">${ico('file-check')}Mark as returned</button>`}
+          : `<button class="btn small ${ready && main ? 'primary' : ''}" type="button" data-act="return-title" data-id="${t.id}">${ico('file-check')}Mark as returned</button>`}
         ${dotsMenu('More collateral actions', menuItem('edit-title', t.id, 'Edit collateral', 'pencil') + '<hr>' + menuItem('del-title', t.id, 'Delete collateral', 'trash', true))}
       </div>
     </article>`;
@@ -1196,11 +1221,11 @@ const Engine = (() => {
       <div class="toolbar"><input class="search" id="borrower-q" type="search" placeholder="Search by name, phone or ID number" aria-label="Search borrowers" value="${esc(S.ui.borrowerQ)}"></div>
       ${rows.length ? `<div class="list">${rows.map(b => {
         const t = borrowerTotals(M, b.id);
-        return `<a class="row" href="#borrower-${b.id}">
-          <div class="row-main"><div class="row-title">${esc(b.name || 'No name')}</div>
-            <div class="row-sub">${[b.phone && esc(b.phone), b.address && esc(b.address)].filter(Boolean).join(' · ') || 'No contact details'}</div>
+        return `<div class="row row-linked">
+          <div class="row-main"><div class="row-title"><a class="row-cover" href="#borrower-${b.id}">${esc(b.name || 'No name')}</a></div>
+            <div class="row-sub">${[b.phone && telLink(b.phone), b.address && esc(b.address)].filter(Boolean).join(' · ') || 'No contact details'}</div>
             ${t.behind ? `<div class="row-chips">${chip('In arrears', 'bad')}</div>` : ''}</div>
-          <div class="row-side"><div class="amt">${money(t.left)}</div><div class="row-sub">${t.open ? `outstanding on ${plural(t.open, 'loan')}` : t.loans.length ? 'No active loans' : 'No loans'}</div></div></a>`;
+          <div class="row-side"><div class="amt">${money(t.left)}</div><div class="row-sub">${t.open ? `outstanding on ${plural(t.open, 'loan')}` : t.loans.length ? 'No active loans' : 'No loans'}</div></div></div>`;
       }).join('')}</div>` : `<div class="calm">${all.length ? 'No borrowers match your search.' : 'No borrowers yet. Add one when creating a loan, or select “Add borrower”.'}</div>`}`;
   }
 
@@ -1210,11 +1235,11 @@ const Engine = (() => {
     const t = borrowerTotals(M, b.id);
     const loans = t.loans.map(l => ({ l, c: M.calc.get(l.id), b })).filter(x => x.c).sort(sortLoans);
     const contact = [
-      ['Phone', esc(b.phone)],
-      ['Alternate phone / Telegram', b.phone2 && esc(b.phone2)],
+      ['Phone', b.phone && telLink(b.phone)],
+      ['Alternate phone / Telegram', b.phone2 && telLink(b.phone2)],
       ['Address', esc(b.address)],
       ['National ID number', b.idNumber && `<span class="mono-id">${esc(b.idNumber)}</span>`],
-      ['Guarantor', [b.guarantorName && esc(b.guarantorName), b.guarantorPhone && esc(b.guarantorPhone)].filter(Boolean).join(' · ')],
+      ['Guarantor', [b.guarantorName && esc(b.guarantorName), b.guarantorPhone && telLink(b.guarantorPhone)].filter(Boolean).join(' · ')],
     ].filter(x => x[1]);
     return `<nav class="crumbs"><a href="#borrowers">${ico('back')}Borrowers</a><span aria-hidden="true">/</span><span>${esc(b.name)}</span></nav>
       <div class="detail-head">
@@ -1328,7 +1353,7 @@ const Engine = (() => {
       </section>
       <section>
         <div class="sec-head"><h2>Month by month</h2></div>
-        <div class="table-wrap"><table class="report-table">
+        <div class="table-wrap"><table class="report-table"><caption class="sr-only" id="report-cap">Month by month, ${fmtMonth(rows[0].ym)} to ${fmtMonth(rows[rows.length - 1].ym)}</caption>
           <thead><tr><th>Month</th><th class="num">Interest due</th><th class="num">Collected</th><th class="num">Principal lent</th><th class="num">Principal repaid</th><th class="num">Outstanding at month end</th><th class="num">Yield</th></tr></thead>
           <tbody>${rows.slice().reverse().map(r => `<tr><td>${fmtMonth(r.ym)}</td><td class="num">${money(r.due)}</td><td class="num">${money(r.got)}</td><td class="num">${r.lent ? money(r.lent) : '—'}</td><td class="num">${r.back ? money(r.back) : '—'}</td><td class="num">${money(r.outEnd)}</td><td class="num">${r.yld === null ? '—' : pct(r.yld)}</td></tr>`).join('')}</tbody>
           <tfoot><tr><td>12 months</td><td class="num">${money(due)}</td><td class="num">${money(got)}</td><td class="num">${money(sum('lent'))}</td><td class="num">${money(sum('back'))}</td><td class="num">${money(rows[rows.length - 1].outEnd)}</td><td class="num">${pct(avgYld)}</td></tr></tfoot>
@@ -1364,7 +1389,7 @@ const Engine = (() => {
           ${field('s-bizphone', 'Business phone', `<input id="s-bizphone" name="businessPhone" type="tel" autocomplete="off" value="${esc(st.businessPhone)}">`, '', false, 's-biz-note')}
         </div>
         <p class="form-error" role="alert"></p>
-        <div class="btns w"><button class="btn primary" type="submit">Save details</button></div>
+        <div class="btns w"><button class="btn" type="submit">Save details</button></div>
       </form>
       <form class="card" id="tpl-form" novalidate>
         <h2>Reminder messages</h2>
@@ -1377,7 +1402,7 @@ const Engine = (() => {
         ${field('s-enlate', 'English, interest overdue', `<textarea id="s-enlate" name="tplEnLate" rows="3">${esc(tplText('tplEnLate'))}</textarea>`, '', false, 's-tpl-note')}
         ${field('s-endue', 'English, interest coming due', `<textarea id="s-endue" name="tplEnDue" rows="3">${esc(tplText('tplEnDue'))}</textarea>`, '', false, 's-tpl-note')}
         <p class="form-error" role="alert"></p>
-        <div class="btns w"><button class="btn primary" type="submit">Save messages</button></div>
+        <div class="btns w"><button class="btn" type="submit">Save messages</button></div>
       </form>
       <section class="card">
         <h2>How interest is calculated</h2>
@@ -1412,6 +1437,7 @@ const Engine = (() => {
   function statusBlock() {
     if (S.mode === 'nodb') return '<div class="notice">Your records are stored in your Claude account. Open this page in Claude while signed in to view and record loans.</div>';
     if (S.mode === 'error') return `<div class="notice">${esc(S.error)}</div>`;
+    if (S.mode === 'stalled') return `<div class="notice stalled" role="alert"><span>Your records are taking too long to load. Check your internet connection, then try again.</span><button class="btn primary" type="button" data-act="retry">Retry</button></div>`;
     return `<div class="kpis" role="group" aria-label="Summary">${['Outstanding principal', 'Interest overdue', 'Interest collected', 'Collateral held'].map(k => kpi(k, '—', 'Loading…')).join('')}</div>
       <div class="calm">Loading your records…</div>`;
   }
@@ -1446,6 +1472,14 @@ const Engine = (() => {
     return mem.summary || !menu.open ? menu.querySelector('summary') : el; // an item in a closed menu: its menu button
   }
   const screenHeading = () => view.querySelector('h1');
+  // A table that scrolls sideways can be scrolled with the keyboard: its box takes focus and is named by the caption.
+  function scrollBoxes() {
+    view.querySelectorAll('.table-wrap').forEach(w => {
+      const cap = w.querySelector('caption');
+      if (w.scrollWidth > w.clientWidth + 1) { w.tabIndex = 0; w.setAttribute('role', 'region'); if (cap) w.setAttribute('aria-labelledby', cap.id); }
+      else { w.removeAttribute('tabindex'); w.removeAttribute('role'); w.removeAttribute('aria-labelledby'); }
+    });
+  }
   // A button that disables itself while it saves loses focus; when it is done, focus goes back to it (or its redrawn copy).
   const focusMemo = btn => (btn && document.activeElement === btn ? remember(btn, view) : null);
   const refocus = mem => { if (mem && (!document.activeElement || document.activeElement === document.body)) { const el = recall(mem, view); if (el) el.focus({ preventScroll: true }); } };
@@ -1472,6 +1506,7 @@ const Engine = (() => {
     if (!/<h1[\s>]/.test(html)) html = `<h1 class="sr-only">${esc(name)}</h1>` + html;
     view.innerHTML = html;
     restoreForms();
+    scrollBoxes();
     screenHeading().tabIndex = -1;
     document.title = `${name} – KamChey Management`;
     if (keep) {
@@ -1479,6 +1514,21 @@ const Engine = (() => {
       if (el) { el.focus({ preventScroll: true }); try { if (keep.start != null) el.setSelectionRange(keep.start, keep.end); } catch (_) { /* not a text input */ } }
       else screenHeading().focus({ preventScroll: true }); // what had focus is gone, for example a deleted payment
     }
+  }
+
+  // How many active and settled loans show different interest under another partial-month rule. The engine decides:
+  // a loan changes if its months so far, its next interest or its payoff today differ between the two rules.
+  function ruleChange(from, to) {
+    const asOf = today(), M = model();
+    let open = 0, closed = 0;
+    for (const l of S.loans.values()) {
+      const c = M.calc.get(l.id), pays = M.pays.get(l.id) || [];
+      if (!c || !c.valid) continue;
+      const sig = rule => { const x = Engine.computeLoan(l, pays, asOf, rule), q = x.closed ? null : Engine.payoffQuote(l, pays, asOf, rule); return JSON.stringify([x.periods.map(p => p.interest), x.next && x.next.interest, q && q.total]); };
+      if (sig(from) === sig(to)) continue;
+      if (c.closed) closed++; else open++;
+    }
+    return { open, closed };
   }
 
   // ---------- errors in forms ----------
@@ -1584,10 +1634,10 @@ const Engine = (() => {
     d.showModal();
     if (document.activeElement && document.activeElement.matches('.sheet-head [data-close]')) { const first = form.querySelector('.sheet-body select, .sheet-body input:not([type="checkbox"])'); if (first) first.focus(); }
   }
-  const sheetShell = (title, body, submitLabel) => `<form novalidate>
+  const sheetShell = (title, body, submitLabel, main = true) => `<form novalidate>
     <div class="sheet-head"><h2 id="sheet-title">${title}</h2><button type="button" class="icon-btn" data-close aria-label="Close">${ico('x')}</button></div>
     <div class="sheet-body">${body}</div>
-    <div class="sheet-foot"><p class="form-error" role="alert"></p><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn primary">${submitLabel}</button></div>
+    <div class="sheet-foot"><p class="form-error" role="alert"></p><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn${main ? ' primary' : ''}">${submitLabel}</button></div>
   </form>`;
 
   function ask({ title, body, ok, danger = true, info = false, alert = false }) {
@@ -1943,7 +1993,7 @@ const Engine = (() => {
     const l = S.loans.get(F.loanId || loanId);
     if (!l) return;
     openSheet(sheetShell(isNew ? 'Add follow-up' : 'Edit follow-up', `
-      <div class="infobox"><span><b>${esc(nameOf(l.borrowerId))}</b> · ${loanNo(l)}${(S.borrowers.get(l.borrowerId) || {}).phone ? ` · ${esc(S.borrowers.get(l.borrowerId).phone)}` : ''}</span></div>
+      <div class="infobox"><span><b>${esc(nameOf(l.borrowerId))}</b> · ${loanNo(l)}${(S.borrowers.get(l.borrowerId) || {}).phone ? ` · ${telLink(S.borrowers.get(l.borrowerId).phone)}` : ''}</span></div>
       <div class="grid2">
         ${field('f-date', 'Date', `<input id="f-date" name="date" type="date" value="${esc(F.date || today())}">`, '', true)}
         ${field('f-kind', 'Type', `<select id="f-kind" name="kind">${Object.entries(FU_KIND).map(([k, v]) => `<option value="${k}" ${k === (F.kind || 'call') ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}
@@ -1992,7 +2042,7 @@ const Engine = (() => {
     const handle = tgHandle(b), num = telNum(b.phone);
     if (!reminderText(l, lang0)) { toast('Nothing is due on this loan.'); return; }
     openSheet(sheetShell('Send reminder', `
-      <div class="infobox"><span><b>${esc(b.name || 'Unknown borrower')}</b> · ${loanNo(l)}</span><span>${[b.phone && 'Phone ' + esc(b.phone), b.phone2 && esc(b.phone2)].filter(Boolean).join(' · ') || 'No phone number saved'}</span></div>
+      <div class="infobox"><span><b>${esc(b.name || 'Unknown borrower')}</b> · ${loanNo(l)}</span><span>${[b.phone && 'Phone ' + telLink(b.phone), b.phone2 && telLink(b.phone2)].filter(Boolean).join(' · ') || 'No phone number saved'}</span></div>
       <div class="seg" role="radiogroup" aria-label="Message language"><label><input type="radio" name="lang" value="km" ${lang0 === 'km' ? 'checked' : ''}>ខ្មែរ Khmer</label><label><input type="radio" name="lang" value="en" ${lang0 === 'en' ? 'checked' : ''}>English</label></div>
       ${field('m-text', 'Message', `<textarea id="m-text" class="msg-box" name="text" rows="6">${esc(reminderText(l, lang0))}</textarea>`, 'You can change the words before sending.')}
       <div class="send-btns">
@@ -2001,7 +2051,7 @@ const Engine = (() => {
         ${handle ? `<a class="btn" id="m-chat" href="https://t.me/${esc(handle)}" target="_blank" rel="noopener">Open chat @${esc(handle)}</a>` : ''}
         ${num ? `<a class="btn" id="m-sms" href="#">SMS ${esc(b.phone)}</a>` : ''}
       </div>
-      <p class="hint">Copying or opening a link adds “Reminder sent” to this loan’s follow-ups. If a link doesn’t open on your device, copy the message and paste it into Telegram or Messages.</p>`, 'Done'), {
+      <p class="hint">Copying or opening a link adds “Reminder sent” to this loan’s follow-ups. If a link doesn’t open on your device, copy the message and paste it into Telegram or Messages.</p>`, 'Done', false), {
       onMount: form => {
         const area = form.querySelector('#m-text');
         const stop = e => e.stopPropagation();
@@ -2120,7 +2170,7 @@ const Engine = (() => {
         <button class="btn" type="button" id="rc-copy">${ico('copy')}Copy text</button>
         <a class="btn" id="rc-tg" href="https://t.me/share/url?url=${encodeURIComponent(text)}" target="_blank" rel="noopener">${ico('send')}Share to Telegram</a>
       </div>
-      <p class="hint">Save the image, then send it from your photos or files in Telegram. Share to Telegram sends the receipt as text.</p>`, 'Done'), {
+      <p class="hint">Save the image, then send it from your photos or files in Telegram. Share to Telegram sends the receipt as text.</p>`, 'Done', false), {
       onMount: form => {
         form.querySelector('#rc-copy').addEventListener('click', async () => toast(await copyText(text) ? 'Receipt copied' : 'Couldn’t copy the receipt.'));
         form.querySelector('#rc-img').addEventListener('click', async e => {
@@ -2369,7 +2419,7 @@ const Engine = (() => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
     const id = el.dataset.id;
-    if (S.mode !== 'ready' && el.dataset.act !== 'photo') return;
+    if (S.mode !== 'ready' && !['photo', 'retry'].includes(el.dataset.act)) return;
     switch (el.dataset.act) {
       case 'new-loan': loanForm(null, el.dataset.borrower); break;
       case 'edit-loan': if (S.loans.get(id)) loanForm(S.loans.get(id)); break;
@@ -2396,6 +2446,7 @@ const Engine = (() => {
       case 'title-filter': S.ui.titleFilter = el.dataset.v; render(); break;
       case 'export': exportExcel(el); break;
       case 'remove-examples': removeExamples(); break;
+      case 'retry': retry(); break;
     }
   });
   document.addEventListener('input', e => {
@@ -2420,6 +2471,12 @@ const Engine = (() => {
       const partial = fv(form, 'partialMonth');
       if (!(rp >= 0 && rp <= 100)) { S.ui.formErrors[form.id] = { field: 's-rate', text: 'Enter the monthly rate as a percent, for example 2.' }; markField(form.querySelector('#s-rate'), S.ui.formErrors[form.id].text); return; }
       changes = { defaultRate: Math.round(rp * 10000) / 1000000, partialMonth: ['full', 'days', 'none'].includes(partial) ? partial : 'full' };
+      // A new rule changes interest already worked out, settled loans included: ask first, with the numbers.
+      const was = ['full', 'days', 'none'].includes(S.settings.partialMonth) ? S.settings.partialMonth : 'full';
+      if (changes.partialMonth !== was) {
+        const n = ruleChange(was, changes.partialMonth);
+        if (!await ask({ title: 'Change the partial-month rule?', body: `This changes the interest on ${plural(n.open, 'active loan')} and ${plural(n.closed, 'settled loan')}. Past months are worked out again with the new rule.`, ok: 'Save rule', danger: false })) return;
+      }
     } else if (form.id === 'biz-form') {
       changes = { businessName: fv(form, 'businessName'), businessPhone: fv(form, 'businessPhone') };
     } else {
@@ -2455,7 +2512,8 @@ const Engine = (() => {
   };
   barHeights();
   if (window.ResizeObserver) { const ro = new ResizeObserver(barHeights); ro.observe(header); ro.observe(tabBar); }
-  window.addEventListener('resize', barHeights);
+  window.addEventListener('resize', () => { barHeights(); scrollBoxes(); });
+  if (document.fonts) document.fonts.ready.then(scrollBoxes);
 
   // ---------- start ----------
   function onDbError(e) {
@@ -2464,28 +2522,37 @@ const Engine = (() => {
     S.error = e && e.code === 'revoked' ? 'This page lost access to the ledger. Reload it to try again.' : 'Connection lost. Reload the page to try again.';
     schedule();
   }
+  // If the records haven't all arrived after LOAD_LIMIT, say so and offer Retry. Records that arrive later still open the ledger.
+  const LOAD_LIMIT = 20000;
+  let loadTimer = 0, unsubs = [];
+  const waitForData = () => { clearTimeout(loadTimer); loadTimer = setTimeout(() => { if (S.mode === 'connecting') { S.mode = 'stalled'; schedule(); } }, LOAD_LIMIT); };
+  function listen(db) {
+    unsubs.forEach(u => { try { if (typeof u === 'function') u(); } catch (e) { console.warn(e); } });
+    const got = new Set();
+    const arrived = name => { got.add(name); if ((S.mode === 'connecting' || S.mode === 'stalled') && got.size === COLLS.length + 1) { S.mode = 'ready'; clearTimeout(loadTimer); } schedule(); };
+    unsubs = COLLS.map(name => db.collection(name).onSnapshot(snap => {
+      const m = new Map();
+      for (const d of snap.docs) { const v = d.data(); if (v) m.set(d.id, { ...v, id: d.id }); }
+      S[name] = m;
+      arrived(name);
+    }, onDbError));
+    unsubs.push(db.doc('settings/main').onSnapshot(d => { S.settings = { ...DEFAULTS, ...(d.exists ? d.data() : {}) }; arrived('settings'); }, onDbError));
+    waitForData();
+  }
+  function retry() { S.mode = 'connecting'; render(); if (S.db) listen(S.db); else boot(); }
   async function boot() {
+    waitForData();
     render();
     const claude = window.claude;
-    if (!claude || typeof claude.use !== 'function') { S.mode = 'nodb'; render(); return; }
+    if (!claude || typeof claude.use !== 'function') { clearTimeout(loadTimer); S.mode = 'nodb'; render(); return; }
     let db = null, user = null;
     try { [db, user] = await Promise.all([claude.use('db'), claude.use('user')]); } catch (e) { console.error(e); }
-    if (!db) { S.mode = 'nodb'; render(); return; }
+    if (!db) { clearTimeout(loadTimer); S.mode = 'nodb'; render(); return; }
     S.db = db;
     if (user) {
       try { const w = await user.can('data.write'); S.writeKnown = w !== null; if (w === false) S.canWrite = false; } catch (e) { /* treat as unknown */ }
     }
-    const got = new Set();
-    const arrived = name => { got.add(name); if (S.mode === 'connecting' && got.size === COLLS.length + 1) S.mode = 'ready'; schedule(); };
-    for (const name of COLLS) {
-      db.collection(name).onSnapshot(snap => {
-        const m = new Map();
-        for (const d of snap.docs) { const v = d.data(); if (v) m.set(d.id, { ...v, id: d.id }); }
-        S[name] = m;
-        arrived(name);
-      }, onDbError);
-    }
-    db.doc('settings/main').onSnapshot(d => { S.settings = { ...DEFAULTS, ...(d.exists ? d.data() : {}) }; arrived('settings'); }, onDbError);
+    listen(db);
     claude.use('assets').then(a => { S.assets = a; schedule(); }).catch(() => {});
     claude.use('downloads').then(d => { S.downloads = d; schedule(); }).catch(() => {});
   }
