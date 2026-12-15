@@ -13,12 +13,15 @@ window.__mockInit = function (seed) {
   }, 10);
   const notify = () => subs.forEach(deliver);
   const check = path => { if (path.split('/').length % 2) throw new TypeError('bad doc path ' + path); };
+  // Tests can make the next writes or uploads fail: window.__fail = { writes: 1, uploads: 1 }.
+  // The message starts with ERR_ so run.js does not count the app's console.error of it as a page error.
+  const failNext = kind => { const f = window.__fail || {}; if (f[kind] > 0) { f[kind]--; throw Object.assign(new Error('ERR_TEST simulated ' + kind + ' failure'), { code: 'store_unavailable' }); } };
   const doc = path => { check(path); return {
     id: path.split('/').pop(), path,
     get: async () => snapDoc(path),
-    set: async data => { window.__writes.push(['set', path]); store.set(path, clone(data)); notify(); },
-    update: async data => { window.__writes.push(['update', path]); if (!store.has(path)) throw { code: 'invalid_argument', message: 'no doc' }; store.set(path, { ...store.get(path), ...clone(data) }); notify(); },
-    delete: async () => { window.__writes.push(['delete', path]); store.delete(path); notify(); },
+    set: async data => { failNext('writes'); window.__writes.push(['set', path]); store.set(path, clone(data)); notify(); },
+    update: async data => { failNext('writes'); window.__writes.push(['update', path]); if (!store.has(path)) throw { code: 'invalid_argument', message: 'no doc' }; store.set(path, { ...store.get(path), ...clone(data) }); notify(); },
+    delete: async () => { failNext('writes'); window.__writes.push(['delete', path]); store.delete(path); notify(); },
     onSnapshot: (next) => { const s = { kind: 'doc', path, next }; subs.add(s); deliver(s); return () => subs.delete(s); },
   }; };
   const collection = path => ({ path, doc: id => doc(path + '/' + (id || Math.random().toString(36).slice(2))),
@@ -27,7 +30,7 @@ window.__mockInit = function (seed) {
   const caps = {
     db: Object.freeze({ doc, collection }),
     user: Object.freeze({ can: async () => true, isOwner: async () => true, canEdit: async () => true, id: async () => 'u_test' }),
-    assets: Object.freeze({ upload: async (blob, o) => { const id = 'a' + Math.random().toString(36).slice(2, 12).padEnd(31, '0'); window.__uploads = (window.__uploads || 0) + 1; return { id, url: '/_blob/' + id, sizeBytes: blob.size, contentType: o && o.type }; }, delete: async () => ({ deleted: true }), list: async () => ({ assets: [], usage: {} }) }),
+    assets: Object.freeze({ upload: async (blob, o) => { failNext('uploads'); const id = 'a' + Math.random().toString(36).slice(2, 12).padEnd(31, '0'); window.__uploads = (window.__uploads || 0) + 1; return { id, url: '/_blob/' + id, sizeBytes: blob.size, contentType: o && o.type }; }, delete: async () => ({ deleted: true }), list: async () => ({ assets: [], usage: {} }) }),
     downloads: Object.freeze({ save: async ({ filename, data }) => { window.__saved = { filename, size: data.size || data.byteLength }; window.__savedBlob = data; return { status: 'saved' }; } }),
   };
   window.claude = { use: name => new Promise(r => setTimeout(() => r(caps[name] || null), 30)) };

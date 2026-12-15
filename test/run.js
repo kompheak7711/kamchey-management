@@ -246,7 +246,7 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     const first = menu && menu.querySelector('.menu [data-act]');
     return { tag: a.tagName, text: (a.textContent || a.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 50), act: a.dataset.act || '', key: a.dataset.v || a.dataset.id || a.dataset.loan || '', href: a.getAttribute('href') || '', stale: a.hasAttribute('data-stale'), inView: !!a.closest('#view'), menuOf: first ? first.dataset.id || '' : '', open: !!(a.closest('details') && a.closest('details').open), form: a.form ? a.form.id : '', rowBtn: !!a.closest('.row-btns') };
   });
-  const said = f => (f.body ? 'focus fell to <body>' : `focus on <${f.tag.toLowerCase()}${f.act ? ` data-act=${f.act}` : ''}${f.key ? ` ${f.key}` : ''}${f.href ? ` href=${f.href}` : ''}${f.menuOf ? ` menu of ${f.menuOf}` : ''}> "${f.text}"`);
+  const said = f => (f.body ? 'focus fell to <body>' : !f.tag ? 'focus not checked' : `focus on <${f.tag.toLowerCase()}${f.act ? ` data-act=${f.act}` : ''}${f.key ? ` ${f.key}` : ''}${f.href ? ` href=${f.href}` : ''}${f.menuOf ? ` menu of ${f.menuOf}` : ''}> "${f.text}"`);
 
   // A-01: focus survives a render, a change of screen moves focus to the new screen's heading, and each screen names the tab.
   ({ ctx, page } = await open());
@@ -686,6 +686,214 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     check('v1.1 monthly backup reminder, and the export carries follow-ups and the monthly report', ok, `before ${before}, "${shown}", ${saved}, sheets ${sheets}, after ${after}`);
   });
   await ctx.close();
+
+  // 7. Forms and errors (audit rows A-06, A-07, A-08, A-05). Names, descriptions, roles and "required" are read from
+  //    Chrome's own accessibility tree, as a screen reader gets them.
+  const axOf = async (p, sel) => {
+    const cdp = p.__cdp || (p.__cdp = await p.context().newCDPSession(p));
+    const { root } = await cdp.send('DOM.getDocument', { depth: -1 });
+    const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: sel });
+    if (!nodeId) return null;
+    const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+    const n = nodes[0], prop = k => { const x = (n.properties || []).find(y => y.name === k); return x ? x.value.value : undefined; };
+    return { ignored: !!n.ignored, role: n.role && n.role.value, name: (n.name && n.name.value) || '', description: (n.description && n.description.value) || '', required: prop('required') === true, listsRequired: prop('required') !== undefined, invalid: String(prop('invalid')) };
+  };
+  const NET = 'Could not reach the server. Check your connection and try again.';
+  const failNext = (p, kind) => p.evaluate(kind => { window.__fail = window.__fail || {}; window.__fail[kind] = 1; }, kind);
+  // [form, screen, how to open it (none: a form on the page), fields that are required]
+  const FORMS = [
+    ['New loan', 'loans', async p => { await p.click('.page-head [data-act=new-loan]'); await settle(p); await p.selectOption('#l-borrower', '__new'); }, ['l-borrower', 'l-bname', 'l-start', 'l-amount', 'l-rate']],
+    ['Edit loan', 'loan-lex4', async p => { await p.click('.head-actions summary'); await p.click('.head-actions [data-act=edit-loan]'); }, ['l-borrower', 'l-start', 'l-amount', 'l-rate']],
+    ['Record payment', 'loan-lex4', p => p.click('.head-actions [data-act=pay]'), ['p-loan', 'p-date']],
+    ['Settle loan', 'loan-lex4', p => p.click('.head-actions [data-act=payoff]'), ['p-loan', 'p-date']],
+    ['Add collateral', 'loan-lex4', p => p.click('.sec-head [data-act=add-title]'), ['t-loan']],
+    ['Edit collateral', 'loan-lex4', async p => { await p.click('details.menu-wrap:has([data-act=edit-title]) > summary'); await p.click('[data-act=edit-title]'); }, ['t-loan']],
+    ['Return collateral', 'loan-lex4', p => p.click('[data-act=return-title]'), ['r-date']],
+    ['Add borrower', 'borrowers', p => p.click('.page-head [data-act=new-borrower]'), ['b-name']],
+    ['Edit borrower', 'borrower-bexsophea', p => p.click('.head-actions [data-act=edit-borrower]'), ['b-name']],
+    ['Follow-up', 'loan-lex4', p => p.click('.sec-head [data-act=add-fu]'), ['f-date']],
+    ['Reminder', 'loan-lex4', p => p.click('.sec-head [data-act=remind]'), []],
+    ['Settings', 'more', null, ['s-rate']],
+  ];
+  const fieldsIn = (p, root) => p.evaluate(root => [...document.querySelectorAll(`${root} .field > label[for]`)].map(l => {
+    const c = document.getElementById(l.htmlFor);
+    if (!c || !c.getClientRects().length || c.closest('[hidden]')) return null;
+    return { id: c.id, aria: c.getAttribute('aria-required') === 'true' || c.required, label: l.innerText.replace(/\s+/g, ' ').trim(), hint: [...c.closest('.field').querySelectorAll(':scope > .hint:not(.date-echo)')].map(h => h.innerText.trim()).join(' ') };
+  }).filter(Boolean), root);
+  // Extra notes that are not under a field but tell how to fill it in: [form, control, start of the note]
+  const NOTES = [
+    ['Settings', '#settings-form fieldset', 'Changes apply to every loan'], ['Settings', '#s-biz', 'Shown at the top of receipts'], ['Settings', '#s-bizphone', 'Shown at the top of receipts'],
+    ['Settings', '#s-kmlate', 'Words in braces'], ['Settings', '#s-kmdue', 'Words in braces'], ['Settings', '#s-enlate', 'Words in braces'], ['Settings', '#s-endue', 'Words in braces'],
+    ['Follow-up', '#f-pdate', 'Optional. The dashboard flags'], ['Follow-up', '#f-pamt', 'Optional. The dashboard flags'],
+  ];
+  const TITLE_RULE = { no: 'Enter this or the property location.', loc: 'Enter this or the title number.' };
+  ({ ctx, page } = await open());
+  const a06 = [], a07 = [];
+  await attempt('A-06/A-07 forms', async () => {
+    for (const [form, h, how, req] of FORMS) {
+      await go(page, h); if (how) { await how(page); await settle(page); }
+      const root = how ? '#sheet' : '#view';
+      const fields = await fieldsIn(page, root);
+      const marked = fields.filter(f => f.label.endsWith('(required)')).map(f => f.id);
+      if (marked.join() !== req.join()) a06.push(`${form}: "(required)" on [${marked}] instead of [${req}]`);
+      for (const f of fields) {
+        const ax = await axOf(page, '#' + f.id);
+        const want = req.includes(f.id);
+        // Chrome's inspection API lists "required" only for text boxes; for lists and dates, aria-required is what it passes on.
+        const heard = ax.listsRequired ? ax.required : f.aria;
+        if (heard !== want) a06.push(`${form} ${f.id}: screen readers hear required=${heard}`);
+        if (/required/i.test(ax.name)) a06.push(`${form} ${f.id}: name "${ax.name}" says required again`);
+        if (f.hint && !ax.description.includes(f.hint)) a07.push(`${form} ${f.id}: hint "${f.hint.slice(0, 30)}" not tied (description "${ax.description.slice(0, 40)}")`);
+      }
+      for (const [, ctl, note] of NOTES.filter(n => n[0] === form)) { const ax = await axOf(page, ctl); if (!ax || !ax.description.startsWith(note)) a07.push(`${form} ${ctl}: note "${note}" not tied`); }
+      const tags = await page.evaluate(() => [...document.querySelectorAll('.req')].map(x => x.textContent.trim()).filter(t => t !== '(required)'));
+      if (tags.length) a06.push(`${form}: tag "${tags[0]}" still shown`);
+      for (const pre of ['lt', 't']) {
+        if (!(await page.locator(`${root} #${pre}-no`).count())) continue;
+        for (const k of ['no', 'loc']) {
+          const ax = await axOf(page, `#${pre}-${k}`), shown = (fields.find(f => f.id === `${pre}-${k}`) || {}).hint || '';
+          if (!shown.includes(TITLE_RULE[k]) || !ax.description.includes(TITLE_RULE[k])) a06.push(`${form} ${pre}-${k}: no hint "${TITLE_RULE[k]}" before Save`);
+        }
+      }
+      if (how) await closeSheet(page);
+    }
+    // errors stay tied to their field together with its hint
+    await go(page, 'loan-lex4'); await page.click('.head-actions [data-act=pay]'); await settle(page);
+    await page.fill('#p-prin', '999999'); await press(page, '#sheet button[type=submit]');
+    let ax = await axOf(page, '#p-prin');
+    if (!(ax.invalid === 'true' && ax.description.startsWith('Principal amount can’t exceed') && ax.description.includes('Repayment of principal only.'))) a07.push(`Record payment error: invalid=${ax.invalid} description "${ax.description}"`);
+    await closeSheet(page);
+    await go(page, 'more'); await page.fill('#s-rate', 'abc'); await press(page, '#settings-form button[type=submit]');
+    ax = await axOf(page, '#s-rate');
+    if (!(ax.invalid === 'true' && ax.description.startsWith('Enter the monthly rate') && ax.description.includes('Applies to new loans only'))) a07.push(`Settings rate error: invalid=${ax.invalid} description "${ax.description}"`);
+  });
+  check('A-06 required fields say “(required)” after the label, screen readers hear “required” once, and the title rule is a hint before Save', !a06.length, a06.slice(0, 6).join('; '));
+  check('A-07 every hint and note is tied to its field in every form, Settings, business details, reminder wording and follow-ups included, and errors keep the hint', !a07.length, a07.slice(0, 6).join('; '));
+  await attempt('A-08 Save moves focus to the first wrong field, in every form including Settings', async () => {
+    const bad = [];
+    for (const [form, h, how, prep, want] of [
+      ['New loan', 'loans', '.page-head [data-act=new-loan]', null, 'l-borrower'],
+      ['Record payment', 'loan-lex4', '.head-actions [data-act=pay]', async p => { await p.fill('#p-int', ''); await p.fill('#p-prin', ''); }, 'p-int'],
+      ['Add collateral', 'loan-lex4', '.sec-head [data-act=add-title]', null, 't-no'],
+      ['Return collateral', 'loan-lex4', '[data-act=return-title]', p => p.fill('#r-date', ''), 'r-date'],
+      ['Follow-up', 'loan-lex4', '.sec-head [data-act=add-fu]', p => p.fill('#f-pamt', '50'), 'f-pdate'],
+      ['Settings', 'more', null, p => p.fill('#s-rate', 'abc'), 's-rate'],
+    ]) {
+      await go(page, h); if (how) { await page.click(how); await settle(page); }
+      if (prep) await prep(page);
+      await press(page, how ? '#sheet button[type=submit]' : '#settings-form button[type=submit]');
+      const f = await page.evaluate(want => { const a = document.activeElement, box = a && a.closest('.field'); return { id: a ? a.id : '', err: box ? (box.querySelector('.field-error') || {}).textContent || '' : '', invalid: a && a.getAttribute('aria-invalid') }; }, want);
+      if (!(f.id === want && f.err && f.invalid === 'true')) bad.push(`${form}: focus on "${f.id}", error "${f.err}", invalid ${f.invalid}`);
+      if (how) await closeSheet(page);
+    }
+    check('A-08 Save moves focus to the first wrong field, in every form including Settings', !bad.length, bad.join('; '));
+  });
+  await ctx.close();
+
+  await attempt('A-08 a save error shows above the Save buttons, in view at 390 px, is read out at once and stays until the next try', async () => {
+    ({ ctx, page } = await open({ viewport: { width: 390, height: 844 } }));
+    const bad = [];
+    const errBox = (p, form) => p.evaluate(form => {
+      const f = document.querySelector(form), e = f.querySelector('.form-error'), save = f.querySelector('[type=submit]');
+      const r = e.getBoundingClientRect(), b = save.getBoundingClientRect();
+      return { text: e.textContent, inBody: !!e.closest('.sheet-body'), aboveSave: r.bottom <= b.top + 1 && b.top - r.bottom < 40, nextIsSave: !!(e.nextElementSibling && e.nextElementSibling.contains(save)), inView: r.top >= 0 && r.bottom <= innerHeight && r.height > 0 };
+    }, form);
+    // in a sheet
+    await go(page, 'loan-lex4'); await page.click('.head-actions [data-act=pay]'); await settle(page); await page.uncheck('#p-receipt');
+    const before = await axOf(page, '#sheet .form-error');
+    if (!before || before.ignored || before.role !== 'alert') bad.push(`sheet: the empty error line is not in the page for screen readers (${JSON.stringify(before)})`);
+    await failNext(page, 'writes'); await press(page, '#sheet button[type=submit]');
+    const s1 = await errBox(page, '#sheet form'), a1 = await axOf(page, '#sheet .form-error');
+    if (!(s1.text === NET && !s1.inBody && s1.aboveSave && s1.inView && a1.role === 'alert' && !a1.ignored)) bad.push(`sheet: ${JSON.stringify(s1)} ${JSON.stringify(a1)}`);
+    // on the Settings page
+    await page.keyboard.press('Escape'); await settle(page); if (await page.evaluate(() => document.querySelector('#ask').open)) { await page.click('#ask-yes'); await settle(page); }
+    await go(page, 'more');
+    const emptyOnes = await page.evaluate(() => document.querySelectorAll('#view .form-error').length);
+    for (let i = 1; i <= emptyOnes; i++) { const ax = await axOf(page, `#view form:nth-of-type(${i}) .form-error`); if (!ax || ax.ignored) bad.push(`Settings form ${i}: the empty error line is not in the page for screen readers`); }
+    await page.fill('#s-biz', 'Example Lending (test)'); await failNext(page, 'writes'); await press(page, '#biz-form button[type=submit]');
+    const s2 = await errBox(page, '#biz-form'), a2 = await axOf(page, '#biz-form .form-error');
+    if (!(s2.text === NET && s2.nextIsSave && s2.inView && a2.role === 'alert' && !a2.ignored)) bad.push(`Settings: ${JSON.stringify(s2)} ${JSON.stringify(a2)}`);
+    await page.waitForTimeout(3600);
+    const s3 = await errBox(page, '#biz-form');
+    if (s3.text !== NET) bad.push(`Settings: the error went away by itself ("${s3.text}")`);
+    await press(page, '#biz-form button[type=submit]');
+    const s4 = await errBox(page, '#biz-form'), t4 = await page.locator('#toast').innerText();
+    if (!(s4.text === '' && t4 === 'Details saved')) bad.push(`Settings: after the next try the error is "${s4.text}", toast "${t4}"`);
+    check('A-08 a save error shows above the Save buttons, in view at 390 px, is read out at once and stays until the next try', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  // A-05: a failed delete, photo upload, Undo return (Mark as held) or Clear sample data.
+  ({ ctx, page } = await open());
+  const alertNow = async p => ({ ...(await p.evaluate(() => { const d = document.querySelector('#ask'); return { open: d.open, focusIn: d.contains(document.activeElement), title: d.open ? (d.querySelector('#ask-title') || {}).textContent || '' : '', toast: document.querySelector('#toast').textContent }; })), ax: await axOf(p, '#ask') });
+  const alertOk = (s, title) => s.open && s.focusIn && s.title === title && s.ax.role === 'alertdialog' && s.ax.name === title && s.ax.description === NET && s.toast === '';
+  const closeAlert = async p => { await p.keyboard.press('Enter'); await settle(p); return focused(p); };
+  const PNG = { name: 'paper.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') };
+  await attempt('A-05 a failed delete stays until closed, is read out at once, and focus goes back; a delete that works still shows its toast', async () => {
+    const bad = [];
+    await go(page, 'loan-lex4');
+    await menuPress(page, '[data-act=del-pay][data-id=pex23]'); await press(page, '#ask-yes');
+    const ok = await page.evaluate(() => ({ open: document.querySelector('#ask').open, toast: document.querySelector('#toast').textContent }));
+    if (ok.open || ok.toast !== 'Payment deleted') bad.push(`a delete that works: ${JSON.stringify(ok)}`);
+    await page.evaluate(async () => { const db = await window.claude.use('db'); await db.doc('loans/ltest').set({ number: 9, borrowerId: 'bexmalis', startDate: '2026-10-01', principal: 100, rate: 0.02, termMonths: null, notes: '', createdAt: '2026-10-27T00:00:00.000Z', updatedAt: '2026-10-27T00:00:00.000Z' }); await db.doc('borrowers/btest').set({ name: 'Test Borrower (example)', phone: '', notes: '', createdAt: '2026-10-27T00:00:00.000Z', updatedAt: '2026-10-27T00:00:00.000Z' }); });
+    await settle(page);
+    await go(page, 'loan-lex4'); await page.focus('#ph-tex4'); await page.setInputFiles('#ph-tex4', PNG); await settle(page, 400);
+    const cases = [
+      ['payment', 'loan-lex4', p => menuPress(p, '[data-act=del-pay][data-id=pex24]'), 'The payment wasn’t deleted', f => f.tag === 'SUMMARY' && f.menuOf === 'pex24'],
+      ['follow-up', 'loan-lex4', p => menuPress(p, '[data-act=del-fu][data-id=fex1]'), 'The follow-up wasn’t deleted', f => f.tag === 'SUMMARY' && f.menuOf === 'fex1'],
+      ['collateral', 'loan-lex4', p => menuPress(p, '[data-act=del-title][data-id=tex4]'), 'The collateral record wasn’t deleted', f => f.tag === 'SUMMARY' && f.menuOf === 'tex4'],
+      ['photo', 'loan-lex4', async p => { await press(p, '.thumb[data-id=tex4]'); await press(p, '#lb-del'); }, 'The photo wasn’t deleted', f => f.act === 'photo' && f.key === 'tex4'],
+      ['loan', 'loan-ltest', p => menuPress(p, '[data-act=del-loan][data-id=ltest]'), 'The loan wasn’t deleted', f => f.tag === 'SUMMARY' && f.menuOf === 'ltest'],
+      ['borrower', 'borrower-btest', p => menuPress(p, '[data-act=del-borrower][data-id=btest]'), 'The borrower wasn’t deleted', f => f.tag === 'SUMMARY' && f.menuOf === 'btest'],
+    ];
+    let waited = false;
+    for (const [what, h, how, title, back] of cases) {
+      await go(page, h); await how(page); await failNext(page, 'writes'); await press(page, '#ask-yes'); await settle(page);
+      const s = await alertNow(page);
+      if (!alertOk(s, title)) { bad.push(`${what}: ${JSON.stringify({ ...s, ax: s.ax && { role: s.ax.role, name: s.ax.name, description: s.ax.description } })}`); if (s.open) await page.keyboard.press('Escape'); await settle(page); continue; }
+      if (!waited) { waited = true; await page.waitForTimeout(3600); if (!(await alertNow(page)).open) bad.push(`${what}: the message closed by itself`); }
+      const f = await closeAlert(page);
+      if (!back(f)) bad.push(`${what}: after closing, ${said(f)}`);
+    }
+    check('A-05 a failed delete stays until closed, is read out at once, and focus goes back; a delete that works still shows its toast', !bad.length, bad.join('; '));
+  });
+  await attempt('A-05 a failed photo upload stays until closed, is read out at once, and focus goes back', async () => {
+    await go(page, 'loan-lex4'); await page.focus('#ph-tex4'); await failNext(page, 'uploads'); await page.setInputFiles('#ph-tex4', PNG); await settle(page, 400);
+    const s = await alertNow(page), ok = alertOk(s, 'The photo wasn’t added');
+    const f = ok ? await closeAlert(page) : {};
+    check('A-05 a failed photo upload stays until closed, is read out at once, and focus goes back', ok && f.tag === 'INPUT' && (await page.evaluate(() => document.activeElement.id)) === 'ph-tex4', `${JSON.stringify({ ...s, ax: s.ax && s.ax.role })}, ${said(f)}`);
+  });
+  await attempt('A-05 a failed Undo return (Mark as held) stays until closed, is read out at once, and focus goes back', async () => {
+    await go(page, 'loan-lex1'); await page.click('[data-act=return-title][data-id=tex1]'); await settle(page); await page.click('#sheet button[type=submit]'); await settle(page);
+    await press(page, '[data-act=unreturn-title][data-id=tex1]'); await failNext(page, 'writes'); await press(page, '#ask-yes'); await settle(page);
+    const s = await alertNow(page), ok = alertOk(s, 'The return wasn’t undone');
+    const f = ok ? await closeAlert(page) : {};
+    check('A-05 a failed Undo return (Mark as held) stays until closed, is read out at once, and focus goes back', ok && f.act === 'unreturn-title' && f.key === 'tex1', `${JSON.stringify({ ...s, ax: s.ax && s.ax.role })}, ${said(f)}`);
+  });
+  await attempt('A-05 a failed Clear sample data stays until closed, is read out at once, and focus goes back', async () => {
+    await go(page, 'more'); await press(page, '[data-act=remove-examples]'); await failNext(page, 'writes'); await press(page, '#ask-yes'); await settle(page, 300);
+    const s = await alertNow(page), ok = alertOk(s, 'The sample data wasn’t cleared');
+    const f = ok ? await closeAlert(page) : {};
+    check('A-05 a failed Clear sample data stays until closed, is read out at once, and focus goes back', ok && f.act === 'remove-examples', `${JSON.stringify({ ...s, ax: s.ax && s.ax.role })}, ${said(f)}`);
+  });
+  await ctx.close();
+
+  // A data sync while someone types in a form on the page: what they changed and haven't saved survives the redraw,
+  // with the cursor and focus; fields they haven't touched take the synced values.
+  await attempt('Settings: text typed but not saved survives a data sync, with cursor and focus; untouched fields take the synced values', async () => {
+    ({ ctx, page } = await open());
+    await go(page, 'more');
+    await page.check('#s-days');
+    await page.fill('#s-enlate', 'Late note typed here (test)');
+    await page.fill('#s-biz', 'Typed but not saved');
+    await page.evaluate(() => { const b = document.getElementById('s-biz'); b.setSelectionRange(5, 5); b.setAttribute('data-old', ''); });
+    await page.evaluate(async () => { const db = await window.claude.use('db'); await db.doc('settings/main').set({ defaultRate: 0.03, partialMonth: 'full', businessName: 'Synced name', businessPhone: '000 111 222', reminderLang: 'km', tplKmLate: '', tplKmDue: '', tplEnLate: '', tplEnDue: '', lastExportAt: '', updatedAt: '2026-10-27T13:00:00.000Z' }); });
+    await settle(page, 250);
+    const r = await page.evaluate(() => { const a = document.activeElement; return { biz: document.getElementById('s-biz').value, focus: a.id, caret: a.selectionStart, phone: document.getElementById('s-bizphone').value, rate: document.getElementById('s-rate').value, days: document.getElementById('s-days').checked, late: document.getElementById('s-enlate').value, redrawn: !document.getElementById('s-biz').hasAttribute('data-old') }; });
+    const ok = r.redrawn && r.biz === 'Typed but not saved' && r.focus === 's-biz' && r.caret === 5 && r.days && r.late === 'Late note typed here (test)' && r.phone === '000 111 222' && r.rate === '3';
+    check('Settings: text typed but not saved survives a data sync, with cursor and focus; untouched fields take the synced values', ok, JSON.stringify(r));
+    await ctx.close();
+  });
 
   await browser.close();
   const failed = results.filter(r => !r.ok);
