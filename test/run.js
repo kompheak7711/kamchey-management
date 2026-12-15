@@ -632,7 +632,7 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
   });
   await attempt('v1.1 Reports: 12 months of interest due and collected, chart and table', async () => {
     await go(page, 'reports');
-    const r = await page.evaluate(() => ({ bars: document.querySelectorAll('.cols .col').length, rows: document.querySelectorAll('.report-table tbody tr').length, foot: document.querySelector('.report-table tfoot td').textContent, oct: document.querySelector('.report-table tbody tr').innerText.replace(/\s+/g, ' ').trim(), kpis: [...document.querySelectorAll('.kpi .kpi-label')].map(x => x.textContent).join(', ') }));
+    const r = await page.evaluate(() => ({ bars: document.querySelectorAll('.cols .col').length, rows: document.querySelectorAll('.report-table tbody tr').length, foot: document.querySelector('.report-table tfoot tr').firstElementChild.textContent, oct: document.querySelector('.report-table tbody tr').innerText.replace(/\s+/g, ' ').trim(), kpis: [...document.querySelectorAll('.kpi .kpi-label')].map(x => x.textContent).join(', ') }));
     check('v1.1 Reports: 12 months of interest due and collected, chart and table', r.bars === 12 && r.rows === 12 && r.foot === '12 months' && r.oct === 'October 2026 $390 $190 — — $18,000 1.06%' && r.kpis === 'Interest earned, 12 months, Interest earned, 2026, Collection rate, Average monthly yield', JSON.stringify(r));
   });
   await attempt('v1.1 Payments: search by borrower', async () => {
@@ -1616,6 +1616,104 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     const due = await look('borrower-btest'), late = await look('borrower-bexrithy');
     check('PR 8 leftover: on a borrower page, interest due today says “Due today”, not “In arrears”', due.owed !== '$0' && due.sub === 'Due today' && !due.chips.includes('In arrears') && late.sub === 'In arrears' && late.chips.includes('In arrears'), JSON.stringify({ dueToday: due, late }));
     await ctx.close();
+  });
+
+
+  // 12. Reports can be read (audit 2 rows B-08, B-09, B-32, B-33, B-34). No report number changes, only how it is shown.
+  // The table's numbers as shown, row by row: the month, then each value without any label added to it.
+  const tableNumbers = p => p.evaluate(() => [...document.querySelectorAll('.report-table tbody tr, .report-table tfoot tr')].map(tr => [...tr.children].map(c => (c.firstChild && c.firstChild.nodeType === 3 ? c.firstChild.textContent : c.textContent).trim())));
+  await attempt('B-08 on a phone the Month column stays visible while the table scrolls sideways, and a visible line says there are more columns', async () => {
+    const bad = [];
+    for (const width of [320, 390]) {
+      ({ ctx, page } = await open({ viewport: { width, height: 800 } }));
+      await go(page, 'reports');
+      const r = await page.evaluate(() => {
+        const w = document.querySelector('.report-table').closest('.table-wrap'), more = document.querySelector('.table-more');
+        const cue = more && more.getClientRects().length && getComputedStyle(more).visibility !== 'hidden' ? more.textContent.trim() : '';
+        w.scrollLeft = w.scrollWidth;
+        const box = w.getBoundingClientRect();
+        const months = [...w.querySelectorAll('tbody tr, tfoot tr')].map(tr => tr.firstElementChild).filter(c => { const r = c.getBoundingClientRect(); return r.left >= box.left - 0.5 && r.right <= box.right + 0.5; }).length;
+        return { scrolls: w.scrollWidth > w.clientWidth + 1, scrolled: w.scrollLeft > 0, months, cue };
+      });
+      if (!r.scrolls || !r.scrolled || r.months !== 13 || !/sideways/.test(r.cue)) bad.push(`${width}px: ${JSON.stringify(r)}`);
+      await ctx.close();
+    }
+    check('B-08 on a phone the Month column stays visible while the table scrolls sideways, and a visible line says there are more columns', !bad.length, bad.join('; '));
+  });
+
+  await attempt('B-09 the chart has grid lines with amounts, shows a month’s exact values on keyboard focus and on tap, gives screen readers each month’s values, and its Due bar is 3:1 on the card', async () => {
+    const bad = [];
+    const lum = c => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    for (const dark of [false, true]) {
+      ({ ctx, page } = await open({ dark, viewport: { width: 390, height: 844 } }));
+      await go(page, 'reports');
+      const c = await page.evaluate(() => { const rgb = el => (getComputedStyle(el).backgroundColor.match(/[\d.]+/g) || []).slice(0, 3).map(Number); return { bar: rgb(document.querySelector('.cols .due')), card: rgb(document.querySelector('.chart')) }; });
+      const cr = ratio(c.bar, c.card);
+      if (cr < 3) bad.push(`${dark ? 'dark' : 'light'}: Due bar ${cr.toFixed(2)}:1 on the card`);
+      if (dark) { await ctx.close(); continue; }
+      const grid = await page.evaluate(() => [...document.querySelectorAll('.chart .gl span, .chart .grid span')].filter(x => x.getClientRects().length).map(x => x.textContent.trim()));
+      if (grid.length < 2 || grid.length > 3 || !grid.every(x => /^\$[\d,]+$/.test(x))) bad.push(`grid lines: ${JSON.stringify(grid)}`);
+      // The table's own values for each month, to compare with what the chart says.
+      const want = Object.fromEntries((await tableNumbers(page)).slice(0, 12).map(r => [r[0], `${r[0]}: interest due ${r[1]}, collected ${r[2]}`]));
+      const ax = await axAll(page, '.chart .col');
+      const said = ax.map(x => x.name);
+      if (said.length !== 12 || !said.every(x => Object.values(want).includes(x))) bad.push(`screen readers hear: ${JSON.stringify(said.slice(0, 3))}`);
+      const readout = () => page.evaluate(() => { const r = document.querySelector('.chart-read'); return r && r.getClientRects().length ? r.textContent.trim() : ''; });
+      // Keyboard: one Tab from the Export button reaches the chart; arrows move between months.
+      await page.focus('.page-head [data-act=export]'); await page.keyboard.press('Tab'); await settle(page, 60);
+      const k1 = await page.evaluate(() => { const a = document.activeElement; return a.matches('.chart .col') ? a.getAttribute('aria-label') : a.outerHTML.slice(0, 60); }), r1 = await readout();
+      await page.keyboard.press('ArrowLeft'); await settle(page, 60);
+      const k2 = await page.evaluate(() => document.activeElement.getAttribute('aria-label')), r2 = await readout();
+      if (!Object.values(want).includes(k1) || r1 !== k1 || !Object.values(want).includes(k2) || k2 === k1 || r2 !== k2) bad.push(`keyboard: focus "${k1}", shows "${r1}"; then "${k2}", shows "${r2}"`);
+      await ctx.close();
+      // Tap, on a touch screen.
+      const c2 = await newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, timezoneId: 'Asia/Phnom_Penh' });
+      await c2.addInitScript({ path: path.join(__dirname, 'mock.js') }); await c2.addInitScript(`window.__mockInit(${JSON.stringify(seed)})`);
+      await c2.addInitScript(() => { const fixed = new Date('2026-10-27T20:30:00+07:00').getTime(); const D = Date; class FD extends D { constructor(...a) { super(...(a.length ? a : [fixed])); } static now() { return fixed; } } window.Date = FD; });
+      const p2 = await c2.newPage(); p2.on('pageerror', e => errors.push('pageerror: ' + e.message));
+      await p2.goto(url + '#reports'); await p2.waitForFunction(() => !document.querySelector('#view').textContent.includes('Loading your records'), null, { timeout: 5000 }); await settle(p2, 300);
+      const col = p2.locator('.chart .col').nth(7); await col.scrollIntoViewIfNeeded(); await col.tap(); await settle(p2, 100);
+      const t = await p2.evaluate(() => { const r = document.querySelector('.chart-read'), on = document.querySelectorAll('.chart .col')[7]; return { shown: r ? r.textContent.trim() : '', month: on ? on.getAttribute('aria-label') : '' }; });
+      if (!t.month || t.shown !== t.month || !Object.values(want).includes(t.shown)) bad.push(`tap: ${JSON.stringify(t)}`);
+      await c2.close();
+    }
+    check('B-09 the chart has grid lines with amounts, shows a month’s exact values on keyboard focus and on tap, gives screen readers each month’s values, and its Due bar is 3:1 on the card', !bad.length, bad.join('; '));
+  });
+
+  await attempt('B-32 each month in the table is a row header, so a screen reader hears it with every value', async () => {
+    ({ ctx, page } = await open());
+    await go(page, 'reports');
+    const roles = await axAll(page, '.report-table tbody tr > :first-child, .report-table tfoot tr > :first-child');
+    check('B-32 each month in the table is a row header, so a screen reader hears it with every value', roles.length === 13 && roles.every(x => x.role === 'rowheader'), JSON.stringify(roles.slice(0, 3)));
+    await ctx.close();
+  });
+
+  await attempt('B-33 each value in the “12 months” row says whether it is a total, the last month’s value or an average', async () => {
+    ({ ctx, page } = await open());
+    await go(page, 'reports');
+    const r = await page.evaluate(() => [...document.querySelectorAll('.report-table tfoot tr > *')].slice(1).map(c => c.textContent.trim()));
+    const ok = r.length === 6 && r.slice(0, 4).every(x => /total$/.test(x)) && /end of Oct 2026$/.test(r[4]) && /average$/.test(r[5]);
+    check('B-33 each value in the “12 months” row says whether it is a total, the last month’s value or an average', ok, JSON.stringify(r));
+    await ctx.close();
+  });
+
+  await attempt('B-34 on a phone the chart’s month names are at least 12 px, every one in full and none on top of another', async () => {
+    const bad = [];
+    for (const width of [320, 390]) {
+      ({ ctx, page } = await open({ viewport: { width, height: 844 } }));
+      await go(page, 'reports');
+      const r = await page.evaluate(() => {
+        const spans = [...document.querySelectorAll('.chart .col-labels span')], box = document.querySelector('.chart').getBoundingClientRect();
+        const rects = spans.map(s => { const g = document.createRange(); g.selectNodeContents(s); const r = g.getBoundingClientRect(), c = s.getBoundingClientRect(); return { t: s.textContent, l: r.left, r: r.right, top: r.top, b: r.bottom, clipped: getComputedStyle(s).overflowX !== 'visible' && (r.left < c.left - 0.5 || r.right > c.right + 0.5), fs: parseFloat(getComputedStyle(s).fontSize) }; });
+        const overlap = [];
+        rects.forEach((a, i) => rects.slice(i + 1).forEach(b => { if (Math.min(a.r, b.r) - Math.max(a.l, b.l) > 0.5 && Math.min(a.b, b.b) - Math.max(a.top, b.top) > 0.5) overlap.push(a.t + '/' + b.t); }));
+        return { n: rects.length, small: rects.filter(x => x.fs < 12).length, fs: rects[0] && rects[0].fs, clipped: rects.filter(x => x.clipped).map(x => x.t), out: rects.filter(x => x.l < box.left || x.r > box.right).map(x => x.t), overlap };
+      });
+      if (r.n !== 12 || r.small || r.clipped.length || r.out.length || r.overlap.length) bad.push(`${width}px: ${JSON.stringify(r)}`);
+      await ctx.close();
+    }
+    check('B-34 on a phone the chart’s month names are at least 12 px, every one in full and none on top of another', !bad.length, bad.join('; '));
   });
 
   await browser.close();

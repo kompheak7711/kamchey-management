@@ -504,6 +504,46 @@ input, select, textarea { min-height: 44px; }
 }
 /* B-27: a More menu with no room below it opens upward (see placeMenu). */
 .menu-wrap.up > .menu { top: auto; bottom: calc(100% + 6px); }
+
+/* ---- Audit 2, PR 4: Reports can be read ---- */
+/* B-09: the Due bar is at least 3:1 against the card (light 3.11:1, dark 3.13:1), in the accent's blue. */
+:root { --chart-due: #808ED6; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --chart-due: #5A66A4; } }
+:root[data-theme="dark"] { --chart-due: #5A66A4; }
+.legend .k-due, .col .due { background: var(--chart-due); border-color: var(--chart-due); }
+/* B-09: faint grid lines at round amounts, labelled in a gutter on the left; each month is a button: tap, focus or
+   point at it and its exact amounts show in the line above the bars. */
+.chart-read { margin: 0; min-height: 1.45em; font-size: 13px; font-weight: 600; color: var(--ink); }
+.plot { position: relative; padding-left: 44px; }
+.plot .grid { position: absolute; inset: 0 0 1px 44px; z-index: 0; pointer-events: none; }
+.plot .gl { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--line); }
+.plot .gl span { position: absolute; right: calc(100% + 6px); top: 0; transform: translateY(-50%); font-size: 12px; line-height: 1; color: var(--muted); white-space: nowrap; }
+.plot .cols { position: relative; z-index: 1; }
+.col { font: inherit; color: inherit; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 4px 4px 0 0; }
+.col.on, .col:hover { background: var(--sunk); }
+.chart .col-labels { margin-left: 44px; }
+/* B-08: on a phone the Month column stays put while the table scrolls sideways; a shade at the right edge and a line
+   above the table say there are more columns. Only while the table is wider than its box. */
+.report-table th[scope="row"] { font-weight: inherit; }
+.report-wrap.scrolls .report-table th:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: inset -1px 0 0 var(--line); }
+.report-wrap.scrolls .report-table thead th:first-child, .report-wrap.scrolls .report-table tfoot th:first-child { background: var(--sunk); }
+.report-wrap.scrolls .report-table tbody th, .report-wrap.scrolls .report-table tfoot th { box-shadow: inset 0 1px 0 var(--line), inset -1px 0 0 var(--line); } /* the row line moves with the cell */
+.report-wrap.scrolls { background: linear-gradient(to left, var(--surface) 30%, rgb(255 255 255 / 0)) right / 40px 100% no-repeat local, linear-gradient(to left, rgb(20 32 28 / 18%), rgb(20 32 28 / 0)) right / 16px 100% no-repeat scroll, var(--surface); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .report-wrap.scrolls { background: linear-gradient(to left, var(--surface) 30%, rgb(22 30 27 / 0)) right / 40px 100% no-repeat local, linear-gradient(to left, rgb(0 0 0 / 55%), rgb(0 0 0 / 0)) right / 16px 100% no-repeat scroll, var(--surface); } }
+.table-more { margin: 0 0 6px; }
+/* B-33: each total says what it is. */
+.report-table tfoot small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
+@media (max-width: 560px) {
+  .plot { padding-left: 40px; }
+  .plot .grid { left: 40px; }
+  .chart .col-labels { margin-left: 40px; font-size: 12px; } /* B-34: at least 12 px */
+  .chart-read { min-height: 2.9em; }
+}
+@media (max-width: 439px) { /* B-34: 12 px month names need two columns' room here: every other one goes on a second line */
+  .chart .col-labels { grid-template-rows: auto auto; row-gap: 2px; }
+  .chart .col-labels span { overflow: visible; justify-self: center; }
+  .chart .col-labels span:nth-child(even) { grid-row: 2; }
+}
 </style>
 
 <header class="top">
@@ -1406,6 +1446,12 @@ const Engine = (() => {
     const max = Math.max(1, ...rows.map(r => Math.max(r.due, r.got)));
     const h = v => `${Math.max(v > 0 ? 1.5 : 0, (v / max) * 100).toFixed(1)}%`;
     const short = ym => MON[Number(ym.slice(5)) - 1];
+    // B-09: grid lines at a round step that gives two or three lines below the tallest bar, on the bars' own scale.
+    const step = (() => { for (let p = 10 ** Math.floor(Math.log10(max)) / 10; ; p *= 10) for (const k of [1, 2, 2.5, 5]) if (Math.floor(max / (k * p)) <= 3) return k * p; })();
+    const ticks = []; if (max > 1) for (let v = step; v <= max + 1e-9; v += step) ticks.push(v);
+    const tell = r => `${fmtMonth(r.ym)}: interest due ${money(r.due)}, collected ${money(r.got)}`;
+    const pick = rows.find(r => r.ym === S.ui.chartMonth), stop = pick ? pick.ym : rows[rows.length - 1].ym;
+    const last = rows[rows.length - 1].ym;
     return `<div class="page-head"><div><h1>Reports</h1><p class="lede">The last 12 months, ${fmtMonth(rows[0].ym)} to ${fmtMonth(rows[rows.length - 1].ym)}.</p></div>
         <button class="btn w" type="button" data-act="export" ${S.downloads ? '' : 'disabled'}>${ico('download')}Export to Excel</button></div>
       <div class="kpis" role="group" aria-label="Report summary">
@@ -1418,16 +1464,21 @@ const Engine = (() => {
         <div class="sec-head"><h2>Interest due and collected</h2><p>Late payments count in the month they arrive.</p></div>
         <figure class="chart" style="margin:0" aria-label="Interest due and collected by month">
           <div class="legend"><span><i class="k-due"></i>Due</span><span><i class="k-got"></i>Collected</span></div>
-          <div class="cols">${rows.map(r => `<div class="col" title="${fmtMonth(r.ym)}: due ${money(r.due)}, collected ${money(r.got)}"><span class="due" style="height:${h(r.due)}"></span><span class="got" style="height:${h(r.got)}"></span></div>`).join('')}</div>
-          <div class="col-labels" aria-hidden="true">${rows.map(r => `<span>${short(r.ym)}</span>`).join('')}</div>
+          <p class="chart-read" aria-hidden="true">${pick ? tell(pick) : 'Tap or focus a month to see its amounts.'}</p>
+          <div class="plot">
+            <div class="grid" aria-hidden="true">${ticks.map(v => `<div class="gl" style="bottom:${(v / max * 100).toFixed(2)}%"><span>${moneyShort(v)}</span></div>`).join('')}</div>
+            <div class="cols">${rows.map(r => `<button type="button" class="col${pick === r ? ' on' : ''}" data-act="chart-month" data-v="${r.ym}" tabindex="${r.ym === stop ? 0 : -1}" aria-label="${tell(r)}"><span class="due" style="height:${h(r.due)}"></span><span class="got" style="height:${h(r.got)}"></span></button>`).join('')}</div>
+          </div>
+          <div class="col-labels" aria-hidden="true">${rows.map((r, i) => `<span style="grid-column:${i + 1}">${short(r.ym)}</span>`).join('')}</div>
         </figure>
       </section>
       <section>
         <div class="sec-head"><h2>Month by month</h2></div>
-        <div class="table-wrap"><table class="report-table"><caption class="sr-only" id="report-cap">Month by month, ${fmtMonth(rows[0].ym)} to ${fmtMonth(rows[rows.length - 1].ym)}</caption>
-          <thead><tr><th>Month</th><th class="num">Interest due</th><th class="num">Collected</th><th class="num">Principal lent</th><th class="num">Principal repaid</th><th class="num">Outstanding at month end</th><th class="num">Yield</th></tr></thead>
-          <tbody>${rows.slice().reverse().map(r => `<tr><td>${fmtMonth(r.ym)}</td><td class="num">${money(r.due)}</td><td class="num">${money(r.got)}</td><td class="num">${r.lent ? money(r.lent) : '—'}</td><td class="num">${r.back ? money(r.back) : '—'}</td><td class="num">${money(r.outEnd)}</td><td class="num">${r.yld === null ? '—' : pct(r.yld)}</td></tr>`).join('')}</tbody>
-          <tfoot><tr><td>12 months</td><td class="num">${money(due)}</td><td class="num">${money(got)}</td><td class="num">${money(sum('lent'))}</td><td class="num">${money(sum('back'))}</td><td class="num">${money(rows[rows.length - 1].outEnd)}</td><td class="num">${pct(avgYld)}</td></tr></tfoot>
+        <p class="hint table-more" id="report-more" hidden>Scroll the table sideways for more columns.</p>
+        <div class="table-wrap report-wrap"><table class="report-table"><caption class="sr-only" id="report-cap">Month by month, ${fmtMonth(rows[0].ym)} to ${fmtMonth(rows[rows.length - 1].ym)}</caption>
+          <thead><tr><th scope="col">Month</th><th class="num" scope="col">Interest due</th><th class="num" scope="col">Collected</th><th class="num" scope="col">Principal lent</th><th class="num" scope="col">Principal repaid</th><th class="num" scope="col">Outstanding at month end</th><th class="num" scope="col">Yield</th></tr></thead>
+          <tbody>${rows.slice().reverse().map(r => `<tr><th scope="row">${fmtMonth(r.ym)}</th><td class="num">${money(r.due)}</td><td class="num">${money(r.got)}</td><td class="num">${r.lent ? money(r.lent) : '—'}</td><td class="num">${r.back ? money(r.back) : '—'}</td><td class="num">${money(r.outEnd)}</td><td class="num">${r.yld === null ? '—' : pct(r.yld)}</td></tr>`).join('')}</tbody>
+          <tfoot><tr><th scope="row">12 months</th><td class="num">${money(due)}<small>total</small></td><td class="num">${money(got)}<small>total</small></td><td class="num">${money(sum('lent'))}<small>total</small></td><td class="num">${money(sum('back'))}<small>total</small></td><td class="num">${money(rows[rows.length - 1].outEnd)}<small>end of ${short(last)} ${last.slice(0, 4)}</small></td><td class="num">${pct(avgYld)}<small>monthly average</small></td></tr></tfoot>
         </table></div>
       </section>`;
   }
@@ -1546,9 +1597,11 @@ const Engine = (() => {
   // A table that scrolls sideways can be scrolled with the keyboard: its box takes focus and is named by the caption.
   function scrollBoxes() {
     view.querySelectorAll('.table-wrap').forEach(w => {
-      const cap = w.querySelector('caption');
-      if (w.scrollWidth > w.clientWidth + 1) { w.tabIndex = 0; w.setAttribute('role', 'region'); if (cap) w.setAttribute('aria-labelledby', cap.id); }
-      else { w.removeAttribute('tabindex'); w.removeAttribute('role'); w.removeAttribute('aria-labelledby'); }
+      const cap = w.querySelector('caption'), more = w.parentElement.querySelector('.table-more'); // B-08: "more columns" line
+      const scrolls = w.scrollWidth > w.clientWidth + 1;
+      w.classList.toggle('scrolls', scrolls); if (more) more.hidden = !scrolls;
+      if (scrolls) { w.tabIndex = 0; w.setAttribute('role', 'region'); if (cap) w.setAttribute('aria-labelledby', cap.id); if (more) w.setAttribute('aria-describedby', more.id); }
+      else { w.removeAttribute('tabindex'); w.removeAttribute('role'); w.removeAttribute('aria-labelledby'); w.removeAttribute('aria-describedby'); }
     });
   }
   // A button that disables itself while it saves loses focus; when it is done, focus goes back to it (or its redrawn copy).
@@ -2570,6 +2623,7 @@ const Engine = (() => {
       case 'remove-examples': removeExamples(); break;
       case 'retry': retry(); break;
       case 'reload': location.reload(); break;
+      case 'chart-month': showMonth(el.dataset.v); break;
     }
   });
   document.addEventListener('input', e => {
@@ -2634,6 +2688,23 @@ const Engine = (() => {
     document.documentElement.style.setProperty('--bottom-h', (getComputedStyle(tabBar).position === 'fixed' ? tabBar.offsetHeight : 0) + 'px');
   };
   barHeights();
+  // B-09: a month in the Reports chart shows its exact amounts above the bars when it is tapped, focused or pointed at.
+  // The chart is one Tab stop; the arrow keys, Home and End move between months.
+  function showMonth(ym) {
+    S.ui.chartMonth = ym;
+    const chart = view.querySelector('.chart'); if (!chart) return;
+    chart.querySelectorAll('.col').forEach(b => { const on = b.dataset.v === ym; b.classList.toggle('on', on); b.tabIndex = on ? 0 : -1; if (on) chart.querySelector('.chart-read').textContent = b.getAttribute('aria-label'); });
+  }
+  document.addEventListener('focusin', e => { const b = e.target.closest && e.target.closest('.chart .col'); if (b) showMonth(b.dataset.v); });
+  document.addEventListener('mouseover', e => { const b = e.target.closest && e.target.closest('.chart .col'); if (b && !b.classList.contains('on')) showMonth(b.dataset.v); });
+  document.addEventListener('keydown', e => {
+    const b = e.target.closest && e.target.closest('.chart .col'); if (!b) return;
+    const all = [...b.parentElement.querySelectorAll('.col')], i = all.indexOf(b);
+    const j = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (j === undefined) return;
+    e.preventDefault();
+    const to = all[Math.max(0, Math.min(all.length - 1, j))]; to.focus();
+  });
   // B-27: a More menu opens upward when there is no room for it below, above the phone's tab bar; it opens downward
   // again when there is. It closes when Tab (or Shift+Tab) takes focus out of it.
   function placeMenu(m) {
