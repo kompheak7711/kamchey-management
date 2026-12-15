@@ -189,6 +189,9 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
   fs.writeFileSync(path.join(out, 'export.xlsx'), Buffer.from(b64, 'base64'));
   // settings: switch rule to days
   await page.check('#s-days'); await page.click('#settings-form button[type=submit]'); await page.waitForTimeout(150);
+  const asksFirst = await page.evaluate(() => document.querySelector('#ask').open);
+  console.log('Rule change asks first:', asksFirst ? `${await text(page, '#ask-title')} | ${await text(page, '#ask-body')}` : 'no');
+  if (asksFirst) { await page.click('#ask-yes'); await page.waitForTimeout(150); }
   console.log('Settings doc:', JSON.stringify(await page.evaluate(() => window.__store.get('settings/main'))));
   // remove examples
   await page.click('[data-act=remove-examples]');
@@ -414,7 +417,7 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
 
   // A-03: walk every screen and dialog with Tab; no focus ring may be cut off by a box that clips its content.
   // A control that hides itself and shows its ring on its label (photo upload, language switch) is judged by the label.
-  const ringOf = 'const ringOf = el => (el.type === "file" || el.matches(".seg input")) && el.closest("label") ? el.closest("label") : el;';
+  const ringOf = 'const ringOf = el => (el.type === "file" || el.matches(".seg input")) && el.closest("label") ? el.closest("label") : el.matches(".row-cover") ? el.closest(".row") : el;';
   const ringCut = p => p.evaluate(ringOf + `(() => {
     const el = document.activeElement;
     if (!el || el === document.body) return null;
@@ -892,6 +895,187 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     const r = await page.evaluate(() => { const a = document.activeElement; return { biz: document.getElementById('s-biz').value, focus: a.id, caret: a.selectionStart, phone: document.getElementById('s-bizphone').value, rate: document.getElementById('s-rate').value, days: document.getElementById('s-days').checked, late: document.getElementById('s-enlate').value, redrawn: !document.getElementById('s-biz').hasAttribute('data-old') }; });
     const ok = r.redrawn && r.biz === 'Typed but not saved' && r.focus === 's-biz' && r.caret === 5 && r.days && r.late === 'Late note typed here (test)' && r.phone === '000 111 222' && r.rate === '3';
     check('Settings: text typed but not saved survives a data sync, with cursor and focus; untouched fields take the synced values', ok, JSON.stringify(r));
+    await ctx.close();
+  });
+
+  // 8. Safety, phone use, one look (audit rows A-10, A-12, A-13, A-14, A-15, A-11, A-16).
+  // A-10: a data list that never arrives ends in a clear message with Retry, after about 20 seconds.
+  await attempt('A-10 if a data list never arrives, a clear message with Retry replaces “Loading your records…” after about 20 seconds', async () => {
+    const c = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Phnom_Penh' });
+    await c.addInitScript({ path: path.join(__dirname, 'mock.js') });
+    await c.addInitScript(`window.__mockInit(${JSON.stringify(seed)}); window.__hold = ['payments'];`);
+    const p = await c.newPage();
+    p.on('console', m => { if (m.type() === 'error' && !/fonts\.g|ERR_|net::|Failed to load resource/.test(m.text())) errors.push(m.text()); });
+    p.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    await p.goto(url); await p.waitForTimeout(3000);
+    const state = () => p.evaluate(() => { const r = document.querySelector('#view [data-act=retry]'); return { text: document.querySelector('#view').innerText.replace(/\s+/g, ' ').trim(), retry: !!r, alert: !!(r && r.closest('[role=alert]')) }; });
+    const early = await state();
+    await p.waitForTimeout(18500);
+    const late = await state();
+    let after = null;
+    if (late.retry) {
+      await p.evaluate(() => { window.__hold = []; });
+      await p.focus('#view [data-act=retry]'); await p.keyboard.press('Enter'); await p.waitForTimeout(500);
+      after = await p.evaluate(() => ({ ready: !!document.querySelector('#view [aria-label=Today]'), title: document.title }));
+    }
+    const ok = early.text.includes('Loading your records') && !early.retry && late.retry && late.alert && !late.text.includes('Loading your records') && after && after.ready;
+    check('A-10 if a data list never arrives, a clear message with Retry replaces “Loading your records…” after about 20 seconds', ok, JSON.stringify({ early: early.text.slice(0, 60), late, after }));
+    await c.close();
+  });
+
+  ({ ctx, page } = await open());
+  // A-12: changing the partial-month rule asks first, with the number of active and settled loans whose interest changes.
+  await attempt('A-12 saving a new partial-month rule asks first, with how many active and settled loans change; Cancel changes nothing', async () => {
+    await go(page, 'more');
+    // The same counting the app should do, with the app's own engine: a loan changes if its months so far, its next
+    // interest or its payoff today differ between the two rules.
+    const want = await page.evaluate(() => {
+      const st = [...window.__store.entries()], asOf = '2026-10-27';
+      const loans = st.filter(([k]) => k.startsWith('loans/')).map(([k, v]) => ({ ...v, id: k.slice(6) }));
+      const pays = st.filter(([k]) => k.startsWith('payments/')).map(([, v]) => v);
+      const sig = (l, rule) => { const ps = pays.filter(x => x.loanId === l.id), c = Engine.computeLoan(l, ps, asOf, rule), q = c.closed ? null : Engine.payoffQuote(l, ps, asOf, rule); return JSON.stringify([c.periods.map(x => x.interest), c.next && c.next.interest, q && q.total]); };
+      let open = 0, closed = 0;
+      for (const l of loans) { const c = Engine.computeLoan(l, pays.filter(x => x.loanId === l.id), asOf, 'full'); if (!c.valid || sig(l, 'full') === sig(l, 'days')) continue; if (c.closed) closed++; else open++; }
+      return { open, closed };
+    });
+    const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    const writes = () => page.evaluate(() => window.__writes.filter(w => w[1] === 'settings/main').length);
+    const w0 = await writes();
+    await page.check('#s-days'); await press(page, '#settings-form button[type=submit]');
+    const asked = await page.evaluate(() => ({ open: document.querySelector('#ask').open, title: (document.querySelector('#ask-title') || {}).textContent, body: (document.querySelector('#ask-body') || {}).textContent }));
+    if (asked.open) { await press(page, '#ask-no'); }
+    const w1 = await writes(), focusAfter = await page.evaluate(() => document.activeElement.closest('form') && document.activeElement.closest('form').id);
+    await press(page, '#settings-form button[type=submit]');
+    if (await page.evaluate(() => document.querySelector('#ask').open)) await press(page, '#ask-yes');
+    const saved = await page.evaluate(() => (window.__store.get('settings/main') || {}).partialMonth);
+    await page.fill('#s-rate', '3'); await press(page, '#settings-form button[type=submit]');
+    const rateOnly = await page.evaluate(() => ({ asked: document.querySelector('#ask').open, rate: (window.__store.get('settings/main') || {}).defaultRate }));
+    const wantBody = `${plural(want.open, 'active loan')} and ${plural(want.closed, 'settled loan')}`;
+    const ok = asked.open && asked.title === 'Change the partial-month rule?' && (asked.body || '').includes(wantBody) && w1 === w0 && focusAfter === 'settings-form' && saved === 'days' && !rateOnly.asked && rateOnly.rate === 0.03;
+    check('A-12 saving a new partial-month rule asks first, with how many active and settled loans change; Cancel changes nothing', ok, JSON.stringify({ want, asked, cancelWrites: w1 - w0, focusAfter, saved, rateOnly }));
+    if (await page.evaluate(() => document.querySelector('#ask').open)) await page.keyboard.press('Escape');
+  });
+  await ctx.close();
+
+  // A-13: every phone number on screen is a tel: link to that number (the SMS button already is an sms: link).
+  ({ ctx, page } = await open());
+  await attempt('A-13 every phone number shown is a tel: link, and the Call buttons stay', async () => {
+    const loose = [];
+    const scan = where => page.evaluate(where => {
+      const out = [], tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), re = /\b0\d{2} \d{3} \d{3}\b/;
+      for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+        const m = n.textContent.match(re); if (!m) continue;
+        const el = n.parentElement;
+        if (!el.getClientRects().length || el.closest('option, select, textarea, script, style, dialog:not([open])') || (document.querySelector('dialog[open]') && !el.closest('dialog[open]'))) continue;
+        const a = el.closest('a[href]'), href = a ? a.getAttribute('href') : '';
+        const ok = href.startsWith('sms:') || (href.startsWith('tel:') && href.replace(/\D/g, '') === m[0].replace(/\D/g, ''));
+        if (!ok) out.push(`${where}: "${m[0]}" in <${el.localName}.${el.className}>`);
+      }
+      return out;
+    }, where);
+    for (const h of ['home', 'loan-lex4', 'loan-lex2', 'borrowers', 'borrower-bexsophea', 'borrower-bexrithy']) { await go(page, h); loose.push(...await scan('#' + h)); }
+    for (const [what, sel] of [['reminder', '.sec-head [data-act=remind]'], ['follow-up form', '.sec-head [data-act=add-fu]']]) { await go(page, 'loan-lex4'); await page.click(sel); await settle(page); loose.push(...await scan(what)); await closeSheet(page); }
+    await go(page, 'home');
+    const calls = await page.locator('.row-btns a[href^="tel:"]', { hasText: 'Call' }).count();
+    await go(page, 'borrowers');
+    const rowStill = await page.evaluate(() => { const row = [...document.querySelectorAll('#view .list .row')].find(r => r.textContent.includes('Rithy Sok')); const tel = row.querySelector('a[href^="tel:"]'); if (!tel) return { telOnTop: false, phoneLink: 'none' }; const b = tel.getBoundingClientRect(); const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return { telOnTop: hit === tel || tel.contains(hit) }; });
+    const side = await page.locator('#view .list .row:has-text("Rithy Sok") .row-side').boundingBox();
+    await page.mouse.click(side.x + side.width / 2, side.y + side.height / 2); await settle(page);
+    const opened = await page.evaluate(() => location.hash);
+    check('A-13 every phone number shown is a tel: link, and the Call buttons stay', !loose.length && calls >= 3 && rowStill.telOnTop && opened === '#borrower-bexrithy', `${loose.length} not links, e.g. ${loose.slice(0, 4).join('; ')}; Call buttons ${calls}; list ${JSON.stringify(rowStill)} → ${opened}`);
+  });
+  await ctx.close();
+
+  // A-14: at phone width every control is at least 44 px high (links inside a sentence, and phone numbers in a line of text, may stay).
+  ({ ctx, page } = await open({ viewport: { width: 390, height: 844 } }));
+  await attempt('A-14 at 390 px every control is at least 44 px high', async () => {
+    const small = new Set();
+    const scan = where => page.evaluate(where => {
+      const exempt = el => el.closest('.calm, .notice, .hint, .lede, .rules, .steps, .empty-hero p, .row.stubbed .row-sub, .row-linked .row-sub');
+      const target = el => (/^(radio|checkbox|file)$/.test(el.type) || el.matches('.seg input')) ? el.closest('label') || el : el;
+      const root = document.querySelector('dialog[open]') || document;
+      return [...root.querySelectorAll('a[href], button, summary, select, input, textarea')]
+        .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('dialog:not([open]), details:not([open]) > .menu') && !(el.localName === 'a' && exempt(el)))
+        .map(el => { const t = target(el); return { h: Math.round(t.getBoundingClientRect().height * 10) / 10, k: `<${t.localName}${t.className ? '.' + String(t.className).split(' ')[0] : ''}> "${(t.textContent || t.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 24)}"` }; })
+        .filter(x => x.h < 43.5).map(x => `${where} ${x.k} ${x.h}px`);
+    }, where);
+    for (const h of ['home', 'loans', 'loan-lex4', 'loan-lex2', 'titles', 'borrowers', 'borrower-bexsophea', 'payments', 'reports', 'more']) { await go(page, h); (await scan('#' + h)).forEach(x => small.add(x)); }
+    await go(page, 'home'); await page.click('.top summary'); await settle(page, 80); (await scan('header menu')).forEach(x => small.add(x)); await page.keyboard.press('Escape');
+    for (const [what, h, sel] of [['new loan', 'loans', '.page-head [data-act=new-loan]'], ['reminder', 'loan-lex4', '.sec-head [data-act=remind]'], ['follow-up', 'loan-lex4', '.sec-head [data-act=add-fu]'], ['record payment', 'loan-lex4', '.head-actions [data-act=pay]']]) { await go(page, h); await page.click(sel); await settle(page); (await scan(what)).forEach(x => small.add(x)); await closeSheet(page); }
+    check('A-14 at 390 px every control is at least 44 px high', !small.size, `${small.size} smaller, e.g. ${[...small].slice(0, 6).join('; ')}`);
+  });
+  await ctx.close();
+
+  // A-15: a table that scrolls sideways can be reached and scrolled with the keyboard, and is named; both tables have a caption.
+  await attempt('A-15 the schedule and Reports tables have captions; a table box that scrolls sideways takes focus and has a name', async () => {
+    const bad = [];
+    for (const width of [390, 600, 1280]) {
+      ({ ctx, page } = await open({ viewport: { width, height: 900 } }));
+      for (const [h, sel] of [['loan-lex2', 'table.sched'], ['reports', 'table.report-table']]) {
+        await go(page, h);
+        const t = await page.evaluate(sel => { const tb = document.querySelector(sel), w = tb.closest('.table-wrap'); return { caption: (tb.querySelector('caption') || {}).textContent || '', scrolls: w.scrollWidth > w.clientWidth + 1, tab: w.getAttribute('tabindex') }; }, sel);
+        if (!t.caption) bad.push(`${width}px ${h}: no caption`);
+        const tax = await axOf(page, sel);
+        if (!tax || !tax.name) bad.push(`${width}px ${h}: the table has no name`);
+        if (t.scrolls) {
+          const wax = await axOf(page, `.table-wrap:has(> ${sel})`);
+          if (t.tab !== '0' || !wax || wax.role !== 'region' || !wax.name) { bad.push(`${width}px ${h}: scrolls sideways but tabindex=${t.tab}, role ${wax && wax.role}, name "${wax && wax.name}"`); continue; }
+          await page.focus(`.table-wrap:has(> ${sel})`); await page.keyboard.press('ArrowRight'); await settle(page, 100);
+          const moved = await page.evaluate(sel => document.querySelector(sel).closest('.table-wrap').scrollLeft > 0, sel);
+          if (!moved) bad.push(`${width}px ${h}: arrow keys don't scroll it`);
+        } else if (t.tab !== null) bad.push(`${width}px ${h}: doesn't scroll but is a tab stop`);
+      }
+      await ctx.close();
+    }
+    check('A-15 the schedule and Reports tables have captions; a table box that scrolls sideways takes focus and has a name', !bad.length, bad.join('; '));
+  });
+
+  // A-11: one main button per screen (header included) and per dialog; no button removed.
+  await attempt('A-11 one main button per screen and per dialog, header buttons secondary, no button removed', async () => {
+    const bad = [];
+    const mains = (p, root) => p.evaluate(root => [...document.querySelectorAll(root)].flatMap(r => [...r.querySelectorAll('.btn.primary, .btn.danger-fill')]).filter(b => b.getClientRects().length && !b.closest('dialog:not([open]), details:not([open]) > .menu')).map(b => (b.textContent || b.getAttribute('aria-label') || '').trim()), root);
+    for (const vw of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+      ({ ctx, page } = await open({ viewport: vw }));
+      const hdr = await mains(page, '.top');
+      if (hdr.length) bad.push(`${vw.width}px header main buttons: ${hdr.join(', ')}`);
+      for (const h of ['home', 'loans', 'loan-lex4', 'loan-lex1', 'titles', 'borrowers', 'borrower-bexsophea', 'payments', 'reports', 'more']) {
+        await go(page, h); const m = await mains(page, '.top, #view');
+        if (m.length > 1) bad.push(`${vw.width}px #${h}: ${m.join(', ')}`);
+      }
+      for (const [what, h, sel, keep] of [['reminder', 'loan-lex4', '.sec-head [data-act=remind]', ['Copy message', 'Share to Telegram', 'Cancel', 'Done']], ['receipt', 'payments', null, ['Save as image', 'Copy text', 'Share to Telegram', 'Cancel', 'Done']], ['record payment', 'loan-lex4', '.head-actions [data-act=pay]', ['Cancel', 'Save payment']], ['follow-up', 'loan-lex4', '.sec-head [data-act=add-fu]', ['Cancel', 'Save follow-up']]]) {
+        await go(page, h);
+        if (sel) await page.click(sel); else { await page.click('.row:first-child summary'); await page.click('.row:first-child [data-act=receipt]'); }
+        await settle(page);
+        const m = await mains(page, '#sheet');
+        const labels = await page.evaluate(() => [...document.querySelectorAll('#sheet .btn')].map(b => b.textContent.trim()));
+        if (m.length !== 1) bad.push(`${vw.width}px ${what}: ${m.length} main buttons (${m.join(', ')})`);
+        const missing = keep.filter(k => !labels.includes(k)); if (missing.length) bad.push(`${vw.width}px ${what}: missing ${missing.join(', ')}`);
+        await closeSheet(page);
+      }
+      await ctx.close();
+    }
+    check('A-11 one main button per screen and per dialog, header buttons secondary, no button removed', !bad.length, bad.slice(0, 6).join('; '));
+  });
+
+  // A-16: Held is grey, Ready to return blue, and green is only for paid and up to date.
+  await attempt('A-16 “Held” is grey, “Ready to return” blue, and green only means paid or up to date', async () => {
+    ({ ctx, page } = await open());
+    const seen = new Map();
+    const collect = () => page.evaluate(() => [...document.querySelectorAll('#view .chip')].map(c => [c.textContent.trim().replace(/\d[\d,]*/g, 'N'), c.className.replace('chip', '').trim() || 'grey']));
+    for (const h of ['home', 'loans', 'loan-lex1', 'loan-lex2', 'loan-lex3', 'loan-lex4', 'titles', 'borrowers', 'payments']) {
+      await go(page, h);
+      if (h === 'loans' || h === 'titles') { await page.click(`[data-act=${h === 'loans' ? 'loan' : 'title'}-filter][data-v=all]`); await settle(page, 80); }
+      for (const [t, tone] of await collect()) (seen.get(t) || seen.set(t, new Set()).get(t)).add(tone);
+    }
+    const GREEN = /^(Paid|Prepaid|Current|Promise kept)$/;
+    const bad = [];
+    for (const [t, tones] of seen) {
+      if (t === 'Held' && ![...tones].every(x => x === 'grey')) bad.push(`Held is ${[...tones]}`);
+      if (t === 'Ready to return' && ![...tones].every(x => x === 'accent')) bad.push(`Ready to return is ${[...tones]}`);
+      if (tones.has('good') && !GREEN.test(t)) bad.push(`"${t}" is green`);
+    }
+    if (!seen.has('Held') || !seen.has('Ready to return')) bad.push('Held or Ready to return not seen');
+    check('A-16 “Held” is grey, “Ready to return” blue, and green only means paid or up to date', !bad.length, `${bad.join('; ')} | chips: ${[...seen].map(([t, v]) => `${t}=${[...v]}`).join(', ')}`);
     await ctx.close();
   });
 

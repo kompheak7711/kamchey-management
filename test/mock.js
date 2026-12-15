@@ -4,8 +4,9 @@ window.__mockInit = function (seed) {
   const subs = new Set();
   const clone = v => JSON.parse(JSON.stringify(v));
   const snapDoc = (path) => { const data = store.get(path); return { id: path.split('/').pop(), exists: data !== undefined, data: () => (data === undefined ? undefined : Object.freeze(clone(data))), metadata: { fromCache: false, hasPendingWrites: false } }; };
+  // Tests can hold back a collection so it never arrives: window.__hold = ['payments'].
   const deliver = s => setTimeout(() => {
-    if (!subs.has(s)) return;
+    if (!subs.has(s) || (window.__hold || []).includes(s.path)) return;
     if (s.kind === 'coll') {
       const docs = [...store.keys()].filter(p => { const a = p.split('/'); return a.length === 2 && a[0] === s.path; }).sort().map(snapDoc);
       s.next({ docs, size: docs.length, empty: !docs.length, docChanges: () => [], metadata: {} });
