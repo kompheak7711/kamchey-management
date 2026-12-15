@@ -30,7 +30,7 @@ Reminders open a ready-made message in Khmer or English that can be copied, shar
 |---|---|
 | `index.html` | The app: screens, interest engine and Excel export |
 | `test/engine.test.js` | Checks the interest math |
-| `test/run.js` | Walks through every screen in a headless browser with the example loans, prints what it sees and saves screenshots to `test/shots/`. Its PASS/FAIL checks cover keyboard use, contrast, forms and errors, phone use, loading and the v1.1 features; any FAIL makes `npm test` fail |
+| `test/run.js` | Walks through every screen in a headless browser with the example loans, prints what it sees and saves screenshots to `test/shots/`. Its PASS/FAIL checks cover keyboard use, contrast, forms and errors, phone use, loading, messages and the v1.1 features; any FAIL makes `npm test` fail |
 | `test/mock.js` | Stands in for the claude.ai runtime (database, files, downloads) during `run.js` |
 | `test/seed.json` | The example loans used by `run.js` |
 | `test/make_seed.py` | Rebuilds `seed.json` |
@@ -46,6 +46,12 @@ npm test
 ```
 
 `npm run test:engine` runs only the interest checks, which need nothing but Node.
+
+The page uses web fonts from Google Fonts. To check it as it looks when they can't load, run the browser checks with them blocked:
+
+```sh
+NO_WEB_FONTS=1 npm test
+```
 
 ## Updating the live app
 

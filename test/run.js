@@ -28,9 +28,13 @@ const url = 'file://' + path.join(__dirname, 'page.html');
 const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true });
 (async () => {
   const browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
+  // NO_WEB_FONTS=1 blocks the Google web fonts, as on a phone or network that can't reach them: the page uses its fallback fonts.
+  const noFonts = !!process.env.NO_WEB_FONTS;
+  console.log('Web fonts:', noFonts ? 'blocked (NO_WEB_FONTS=1)' : 'loaded when the network allows');
+  const newContext = async (o = {}) => { const c = await browser.newContext(o); if (noFonts) await c.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, r => r.abort()); return c; };
   const errors = [];
   async function open(opts = {}, s = seed) {
-    const ctx = await browser.newContext({ viewport: opts.viewport || { width: 1200, height: 900 }, colorScheme: opts.dark ? 'dark' : 'light', timezoneId: 'Asia/Phnom_Penh' });
+    const ctx = await newContext({ viewport: opts.viewport || { width: 1200, height: 900 }, colorScheme: opts.dark ? 'dark' : 'light', timezoneId: 'Asia/Phnom_Penh' });
     await ctx.addInitScript({ path: path.join(__dirname, 'mock.js') });
     await ctx.addInitScript(`window.__mockInit(${JSON.stringify(s)})`);
     await ctx.addInitScript(() => { const fixed = new Date('2026-10-27T20:30:00+07:00').getTime(); const D = Date; class FD extends D { constructor(...a) { super(...(a.length ? a : [fixed])); } static now() { return fixed; } } window.Date = FD; });
@@ -227,7 +231,7 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
   ({ ctx, page } = await open({}, {}));
   await page.screenshot({ path: out + '/empty.png', fullPage: true });
   await ctx.close();
-  const ctx2 = await browser.newContext(); const p2 = await ctx2.newPage(); await p2.goto(url); await p2.waitForTimeout(300);
+  const ctx2 = await newContext(); const p2 = await ctx2.newPage(); await p2.goto(url); await p2.waitForTimeout(300);
   console.log('No runtime:', (await p2.locator('#view').innerText()).slice(0, 120));
   await ctx2.close();
 
@@ -478,6 +482,37 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     const bad = Object.entries(sides).filter(([, v]) => { const seen = v.filter(x => x !== null); return seen.length && seen.filter(Boolean).length / seen.length < 0.8; }).map(([k]) => k);
     return bad.length ? `${g.name}: ring hidden on the ${bad.join(', ')}` : '';
   };
+  // B-18: the ring must not cross a line of text above or below the focused control (text it surrounds, and text beside it
+  // on its own line, are fine). Only text that can be seen there counts: in the same open dialog, not covered by something else.
+  const ringOverText = p => p.evaluate(ringOf + `(() => {
+    const el = document.activeElement;
+    if (!el || el === document.body) return '';
+    const ringEl = ringOf(el), cs = getComputedStyle(ringEl);
+    const w = cs.outlineStyle === 'none' ? 0 : parseFloat(cs.outlineWidth) || 0;
+    if (!w) return '';
+    const o = parseFloat(cs.outlineOffset) || 0, r = ringEl.getBoundingClientRect();
+    const out = { l: r.left - o - w, t: r.top - o - w, r: r.right + o + w, b: r.bottom + o + w }, inn = { l: r.left - o, t: r.top - o, r: r.right + o, b: r.bottom + o };
+    const T = 1; // touching by less than a pixel is not crossing
+    const name = '<' + el.localName + (el.id ? '#' + el.id : '') + (el.dataset.act ? ' ' + el.dataset.act : '') + '> "' + (ringEl.textContent || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 30) + '"';
+    const scope = el.closest('dialog[open]') || document.body, walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT), range = document.createRange();
+    range.selectNodeContents(ringEl);
+    const own = [...range.getClientRects()].filter(x => x.width && x.height);
+    const sameLine = t => own.some(x => Math.min(t.bottom, x.bottom) - Math.max(t.top, x.top) > Math.min(t.height, x.height) / 2);
+    for (let n; (n = walker.nextNode());) {
+      const host = n.parentElement;
+      if (!n.data.trim() || !host || ringEl.contains(n) || el.contains(n) || host.closest('dialog:not([open]), .sr-only, details:not([open]) > .menu') || (scope === document.body && host.closest('dialog'))) continue;
+      range.selectNodeContents(n);
+      for (const t of range.getClientRects()) {
+        const ox = Math.min(t.right, out.r) - Math.max(t.left, out.l), oy = Math.min(t.bottom, out.b) - Math.max(t.top, out.t);
+        if (ox <= T || oy <= 2 * T) continue; // up to 2 px into the space above or below letters is touching, not crossing
+        if (sameLine(t) || (t.left >= inn.l - T && t.right <= inn.r + T && t.top >= inn.t - T && t.bottom <= inn.b + T)) continue;
+        const hit = document.elementFromPoint(Math.max(t.left, out.l) + ox / 2, Math.max(t.top, out.t) + oy / 2);
+        if (!hit || !(hit === host || host.contains(hit) || hit.contains(host))) continue; // covered there, for example by the sticky header
+        return name + ': ring crosses "' + n.data.trim().replace(/\s+/g, ' ').slice(0, 30) + '" by ' + Math.round(Math.min(ox, oy)) + 'px';
+      }
+    }
+    return '';
+  })()`);
   // Tab through the page from its first stop (or Shift+Tab from its last) and call fn at every stop.
   const walk = async (p, fn, back = false, root = 'body') => {
     await p.keyboard.press('Shift');
@@ -499,10 +534,11 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     return 250;
   };
   for (const vw of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+    const cross = new Set(); let walked = 0;
     await attempt(`A-03 no focus ring is cut off at ${vw.width}px`, async () => {
       ({ ctx, page } = await open({ viewport: vw }));
       const cut = new Set(); let stops = 0;
-      const note = where => async () => { const c = await ringCut(page) || await ringHidden(page); if (c) cut.add(`${where} ${c}`); };
+      const note = where => async () => { const c = await ringCut(page) || await ringHidden(page); if (c) cut.add(`${where} ${c}`); const x = await ringOverText(page); if (x) cross.add(`${where} ${x}`); };
       for (const h of ['home', 'loans', 'titles', 'borrowers', 'payments', 'reports', 'loan-lex2', 'loan-lex4', 'borrower-bexsophea', 'more']) {
         await go(page, h);
         stops += await walk(page, note('#' + h));
@@ -521,9 +557,11 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
       await page.click('.row:first-child summary'); await page.click('.row:first-child [data-act=receipt]'); await settle(page);
       stops += await walk(page, note('receipt'), false, '#sheet');
       await closeSheet(page);
+      walked = stops;
       check(`A-03 no focus ring is cut off at ${vw.width}px`, stops > 200 && !cut.size, `${cut.size} cut off, e.g. ${[...cut].slice(0, 4).join('; ')}`);
       await ctx.close();
     });
+    check(`B-18 no focus ring crosses a line of text beside it at ${vw.width}px`, walked > 200 && !cross.size, `${walked} stops walked, ${cross.size} crossing, e.g. ${[...cross].slice(0, 4).join('; ')}`);
   }
 
   // A-04: the toast's live region is always in the page; a message changes only its text.
@@ -901,7 +939,7 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
   // 8. Safety, phone use, one look (audit rows A-10, A-12, A-13, A-14, A-15, A-11, A-16).
   // A-10: a data list that never arrives ends in a clear message with Retry, after about 20 seconds.
   await attempt('A-10 if a data list never arrives, a clear message with Retry replaces “Loading your records…” after about 20 seconds', async () => {
-    const c = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Phnom_Penh' });
+    const c = await newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Phnom_Penh' });
     await c.addInitScript({ path: path.join(__dirname, 'mock.js') });
     await c.addInitScript(`window.__mockInit(${JSON.stringify(seed)}); window.__hold = ['payments'];`);
     const p = await c.newPage();
@@ -993,10 +1031,12 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     const scan = where => page.evaluate(where => {
       const exempt = el => el.closest('.calm, .notice, .hint, .lede, .rules, .steps, .empty-hero p, .row.stubbed .row-sub, .row-linked .row-sub');
       const target = el => (/^(radio|checkbox|file)$/.test(el.type) || el.matches('.seg input')) ? el.closest('label') || el : el;
+      // The height a finger can hit: the box, or an empty layer of the control that reaches beyond it (B-18 moved some there).
+      const tapHeight = t => { const r = t.getBoundingClientRect(); let h = r.height; for (const pe of ['::before', '::after']) { const ps = getComputedStyle(t, pe); if (ps.content !== 'none' && ps.position === 'absolute' && getComputedStyle(t).position !== 'static') h = Math.max(h, r.height - (parseFloat(ps.top) || 0) - (parseFloat(ps.bottom) || 0)); } return h; };
       const root = document.querySelector('dialog[open]') || document;
       return [...root.querySelectorAll('a[href], button, summary, select, input, textarea')]
         .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('dialog:not([open]), details:not([open]) > .menu') && !(el.localName === 'a' && exempt(el)))
-        .map(el => { const t = target(el); return { h: Math.round(t.getBoundingClientRect().height * 10) / 10, k: `<${t.localName}${t.className ? '.' + String(t.className).split(' ')[0] : ''}> "${(t.textContent || t.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 24)}"` }; })
+        .map(el => { const t = target(el); return { h: Math.round(tapHeight(t) * 10) / 10, k: `<${t.localName}${t.className ? '.' + String(t.className).split(' ')[0] : ''}> "${(t.textContent || t.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 24)}"` }; })
         .filter(x => x.h < 43.5).map(x => `${where} ${x.k} ${x.h}px`);
     }, where);
     for (const h of ['home', 'loans', 'loan-lex4', 'loan-lex2', 'titles', 'borrowers', 'borrower-bexsophea', 'payments', 'reports', 'more']) { await go(page, h); (await scan('#' + h)).forEach(x => small.add(x)); }
@@ -1076,6 +1116,235 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     }
     if (!seen.has('Held') || !seen.has('Ready to return')) bad.push('Held or Ready to return not seen');
     check('A-16 “Held” is grey, “Ready to return” blue, and green only means paid or up to date', !bad.length, `${bad.join('; ')} | chips: ${[...seen].map(([t, v]) => `${t}=${[...v]}`).join(', ')}`);
+    await ctx.close();
+  });
+
+  // 9. Messages that reach the user (audit 2 rows B-01, B-14, A-24, B-30, A-26, B-20, B-22, A-25, and the business name example).
+  // B-18 (a focus ring crossing the line below) is checked in the A-03 walk above.
+  // The clipboard as the page sees it: copying works, or it fails (then the page's fallback fails too).
+  const clip = (p, ok) => p.evaluate(ok => {
+    navigator.clipboard.writeText = () => (ok ? Promise.resolve() : Promise.reject(new Error('ERR_TEST no clipboard')));
+    document.execCommand = () => ok;
+  }, ok);
+  // The toast as seen and heard: on screen it shows its own background colour (not dimmed by a backdrop, not under a
+  // dialog), and screen readers can reach it as a status message (nothing outside an open dialog can be reached).
+  const toastSeen = async p => {
+    const g = await p.evaluate(() => {
+      const t = document.getElementById('toast'), r = t.getBoundingClientRect(), cs = getComputedStyle(t);
+      return { text: t.textContent, x: Math.floor(r.left + 4), y: Math.floor(r.top + r.height / 2), w: r.width, h: r.height, bg: (cs.backgroundColor.match(/[\d.]+/g) || []).slice(0, 3).map(Number), vw: innerWidth, vh: innerHeight, dialog: !!document.querySelector('dialog[open]') };
+    });
+    let pixel = null;
+    if (g.w > 8 && g.h > 8 && g.x >= 0 && g.y >= 0 && g.x < g.vw && g.y < g.vh) pixel = readPng(await p.screenshot({ clip: { x: g.x, y: g.y, width: 1, height: 1 } })).px(0, 0);
+    const ax = await axOf(p, '#toast');
+    const onTop = !!pixel && Math.abs(pixel[0] - g.bg[0]) + Math.abs(pixel[1] - g.bg[1]) + Math.abs(pixel[2] - g.bg[2]) <= 24;
+    return { text: g.text, dialog: g.dialog, onTop, heard: !!ax && !ax.ignored && ax.role === 'status', pixel: pixel && pixel.join(','), bg: g.bg.join(',') };
+  };
+  await attempt('B-01 a toast shows above an open dialog, not dimmed, and is read out (390 and 1280 px)', async () => {
+    const bad = [];
+    for (const vw of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+      ({ ctx, page } = await open({ viewport: vw }));
+      const openReceipt = async () => { await go(page, 'payments'); await page.click('.row:first-child summary'); await page.click('.row:first-child [data-act=receipt]'); await settle(page); };
+      const cases = [
+        ['reminder, Copy message', async () => { await go(page, 'loan-lex4'); await page.click('.sec-head [data-act=remind][data-loan=lex4]'); await settle(page); await clip(page, true); await page.click('#m-copy'); }, /^Message copied/],
+        ['reminder, copying fails', async () => { await clip(page, false); await page.click('#m-copy'); }, /^Couldn’t copy\. /],
+        ['receipt, Copy text', async () => { await closeSheet(page); await openReceipt(); await clip(page, true); await page.click('#rc-copy'); }, /^Receipt copied/],
+        ['receipt, copying fails', async () => { await clip(page, false); await page.click('#rc-copy'); }, /^Couldn’t copy the receipt/],
+        ['a payment, then its receipt', async () => { await closeSheet(page); await go(page, 'loan-lex4'); await page.click('.head-actions [data-act=pay]'); await settle(page); await page.fill('#p-int', '10'); await page.fill('#p-prin', ''); await page.click('#sheet button[type=submit]'); }, /^(Payment recorded|Loan settled)/],
+      ];
+      for (const [what, run, want] of cases) {
+        await run(); await settle(page, 300);
+        const s = await toastSeen(page);
+        if (!want.test(s.text) || !s.dialog || !s.onTop || !s.heard) bad.push(`${vw.width}px ${what}: ${JSON.stringify(s)}`);
+      }
+      await ctx.close();
+    }
+    check('B-01 a toast shows above an open dialog, not dimmed, and is read out (390 and 1280 px)', !bad.length, bad.join('; '));
+  });
+
+  await attempt('B-14 and A-24 every question’s text describes its dialog, so screen readers hear the facts with the title', async () => {
+    ({ ctx, page } = await open());
+    const bad = [], norm = s => String(s || '').replace(/\s+/g, ' ').trim();
+    const cases = [
+      ['delete a payment', async () => { await go(page, 'loan-lex4'); await menuPress(page, '[data-act=del-pay][data-id=pex24]'); }],
+      ['delete a follow-up', async () => { await go(page, 'loan-lex4'); await menuPress(page, '[data-act=del-fu][data-id=fex1]'); }],
+      ['delete collateral', async () => { await go(page, 'loan-lex4'); await menuPress(page, '[data-act=del-title][data-id=tex4]'); }],
+      ['a loan that can’t be deleted', async () => { await go(page, 'loan-lex4'); await menuPress(page, '[data-act=del-loan][data-id=lex4]'); }],
+      ['a borrower who can’t be deleted', async () => { await go(page, 'borrower-bexsophea'); await menuPress(page, '[data-act=del-borrower][data-id=bexsophea]'); }],
+      ['clear sample data', async () => { await go(page, 'more'); await press(page, '[data-act=remove-examples]'); }],
+      ['the partial-month rule', async () => { await go(page, 'more'); await page.check('#s-days'); await press(page, '#settings-form button[type=submit]'); }],
+      ['discard changes', async () => { await go(page, 'borrowers'); await page.click('.page-head [data-act=new-borrower]'); await settle(page); await page.fill('#b-name', 'Typed (test)'); await page.click('#sheet .sheet-foot [data-close]'); await settle(page); }],
+    ];
+    for (const [what, how] of cases) {
+      await how(page);
+      const st = await page.evaluate(() => { const d = document.querySelector('#ask'); return { open: d.open, body: d.open ? (d.querySelector('#ask-body') || {}).textContent : '' }; });
+      const ax = await axOf(page, '#ask');
+      if (!st.open || !norm(st.body) || norm(ax && ax.description) !== norm(st.body)) bad.push(`${what}: ${JSON.stringify({ open: st.open, body: norm(st.body).slice(0, 50), heard: ax && norm(ax.description).slice(0, 50) })}`);
+      else if (what === 'the partial-month rule' && !/\d+ active loans?.*\d+ settled loans?/.test(ax.description)) bad.push(`the partial-month rule: the number of loans that change isn’t heard: "${ax.description}"`);
+      await page.keyboard.press('Escape'); await settle(page);
+      if (what === 'discard changes') { await page.evaluate(() => { const s = document.querySelector('#sheet'); if (s.open) s.close(); }); await settle(page); }
+    }
+    check('B-14 and A-24 every question’s text describes its dialog, so screen readers hear the facts with the title', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-30 “Loading your records…” is a status message, in the page as sent and while records load', async () => {
+    const c = await newContext({ javaScriptEnabled: false }); const p = await c.newPage(); await p.goto(url);
+    const sent = await axOf(p, '#view .calm'); await c.close();
+    const c2 = await newContext({ timezoneId: 'Asia/Phnom_Penh' });
+    await c2.addInitScript({ path: path.join(__dirname, 'mock.js') });
+    await c2.addInitScript(`window.__mockInit(${JSON.stringify(seed)}); window.__hold = ['payments'];`);
+    const p2 = await c2.newPage(); p2.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    await p2.goto(url); await p2.waitForTimeout(500);
+    const loading = await axOf(p2, '#view .calm'), text = await p2.evaluate(() => (document.querySelector('#view .calm') || {}).textContent);
+    await c2.close();
+    check('B-30 “Loading your records…” is a status message, in the page as sent and while records load', sent && sent.role === 'status' && loading && loading.role === 'status' && text === 'Loading your records…', JSON.stringify({ sent: sent && sent.role, loading: loading && loading.role, text }));
+  });
+
+  await attempt('A-26 “Connection lost”, “This page lost access…” and “This page couldn’t be displayed” each have a Reload button that reloads the page', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    const reloads = async (what, sel) => {
+      await page.evaluate(() => { window.__before = 1; });
+      await Promise.all([page.waitForEvent('load'), page.click(sel)]);
+      await page.waitForFunction(() => !document.querySelector('#view').textContent.includes('Loading your records'), null, { timeout: 5000 }); await settle(page);
+      if (await page.evaluate(() => window.__before === 1)) bad.push(`${what}: the page did not reload`);
+    };
+    const notice = () => page.evaluate(() => { const n = document.querySelector('#view .notice'); return n && { text: n.textContent.trim(), alert: n.getAttribute('role') === 'alert', reload: !!n.querySelector('button[data-act=reload]') }; });
+    // Each case on its own: one that fails is noted, and the page is loaded again for the next.
+    const step = async (what, fn) => {
+      try { const why = await fn(); if (why) bad.push(`${what}: ${why}`); else return; } catch (e) { bad.push(`${what}: ${String(e.message).split('\n')[0]}`); }
+      await page.reload(); await page.waitForFunction(() => !document.querySelector('#view').textContent.includes('Loading your records'), null, { timeout: 5000 }); await settle(page);
+    };
+    for (const [what, code, want] of [['connection lost', 'unavailable', /^Connection lost\. Reload/], ['lost access', 'revoked', /^This page lost access to the ledger\. Reload/]]) {
+      await step(what, async () => {
+        await page.evaluate(code => window.__breakDb(code), code); await settle(page);
+        const n = await notice();
+        if (!n || !want.test(n.text) || !n.reload || !n.alert) return JSON.stringify(n);
+        await reloads(what, '#view .notice [data-act=reload]');
+      });
+    }
+    await step('couldn’t be displayed', async () => {
+      await page.evaluate(() => { String.prototype.localeCompare = () => { throw new Error('ERR_TEST a screen fails to draw'); }; });
+      await go(page, 'borrowers');
+      const n = await notice();
+      if (!n || !/^This page couldn’t be displayed\. Reload/.test(n.text) || !n.reload || !n.alert) return JSON.stringify(n);
+      await reloads('couldn’t be displayed', '#view .notice [data-act=reload]');
+    });
+    // A change that fails because the page lost access says the same words: a delete's message, a form on the page, a form in a dialog.
+    const revoked = () => page.evaluate(() => { window.__fail = { writes: 1, code: 'revoked' }; });
+    await step('a failed delete', async () => {
+      await go(page, 'loan-lex4'); await menuPress(page, '[data-act=del-pay][data-id=pex24]'); await revoked(); await press(page, '#ask-yes'); await settle(page);
+      const a = await page.evaluate(() => { const d = document.querySelector('#ask'); return { open: d.open, body: d.open ? d.querySelector('#ask-body').textContent : '', yes: d.open ? d.querySelector('#ask-yes').textContent : '' }; });
+      if (!a.open || !/lost access/.test(a.body) || a.yes !== 'Reload') return JSON.stringify(a);
+      await reloads('a failed delete', '#ask-yes');
+    });
+    await step('a failed Settings save', async () => {
+      await go(page, 'more'); await page.fill('#s-biz', 'Example Lending (test)'); await revoked(); await press(page, '#biz-form button[type=submit]'); await settle(page);
+      const line = await page.evaluate(() => { const l = document.querySelector('#biz-form .form-error'); return { text: l.textContent, reload: !!l.querySelector('[data-act=reload]') }; });
+      if (!/lost access/.test(line.text) || !line.reload) return JSON.stringify(line);
+      await reloads('a failed Settings save', '#biz-form .form-error [data-act=reload]');
+    });
+    await step('a failed save in a dialog', async () => {
+      await go(page, 'loan-lex4'); await page.click('[data-act=add-fu][data-loan=lex4]'); await settle(page); await page.fill('#f-note', 'Visited, no one home (test)');
+      await revoked(); await page.click('#sheet button[type=submit]'); await settle(page);
+      const fl = await page.evaluate(() => { const l = document.querySelector('#sheet .form-error'); return { text: l.textContent, reload: !!l.querySelector('[data-act=reload]') }; });
+      if (!/lost access/.test(fl.text) || !fl.reload) return JSON.stringify(fl);
+      await reloads('a failed save in a dialog', '#sheet .form-error [data-act=reload]');
+    });
+    check('A-26 “Connection lost”, “This page lost access…” and “This page couldn’t be displayed” each have a Reload button that reloads the page', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-20 if “Reminder sent” can’t be saved, the reminder says so above its buttons; Copy still copies, and the next try saves it', async () => {
+    ({ ctx, page } = await open({ viewport: { width: 390, height: 844 } }));
+    await go(page, 'loan-lex4'); await page.click('.sec-head [data-act=remind][data-loan=lex4]'); await settle(page);
+    const count = () => page.evaluate(() => [...window.__store.values()].filter(v => v.kind === 'reminder' && v.loanId === 'lex4').length);
+    const line = () => page.evaluate(() => { const l = document.querySelector('#sheet .form-error'), r = l.getBoundingClientRect(); return { text: l.textContent, alert: l.getAttribute('role') === 'alert', inView: r.height > 0 && r.top >= 0 && r.bottom <= innerHeight, toast: document.getElementById('toast').textContent }; });
+    const n0 = await count();
+    await clip(page, true); await failNext(page, 'writes'); await page.click('#m-copy'); await settle(page, 300);
+    const first = await line(), n1 = await count();
+    await page.click('#m-copy'); await settle(page, 300);
+    const again = await line(), n2 = await count();
+    const ok = /^“Reminder sent” wasn’t added to this loan’s follow-ups\. /.test(first.text) && first.alert && first.inView && /^Message copied/.test(first.toast) && n1 === n0 && again.text === '' && n2 === n0 + 1;
+    check('B-20 if “Reminder sent” can’t be saved, the reminder says so above its buttons; Copy still copies, and the next try saves it', ok, JSON.stringify({ first, n0, n1, again: again.text, n2 }));
+    await ctx.close();
+  });
+
+  await attempt('B-22 a greyed-out “Save as image” says why, as Settings does for Export', async () => {
+    const c = await newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Phnom_Penh' });
+    await c.addInitScript({ path: path.join(__dirname, 'mock.js') });
+    await c.addInitScript(`window.__mockInit(${JSON.stringify(seed)}); window.__noCaps = ['downloads'];`);
+    await c.addInitScript(() => { const fixed = new Date('2026-10-27T20:30:00+07:00').getTime(); const D = Date; class FD extends D { constructor(...a) { super(...(a.length ? a : [fixed])); } static now() { return fixed; } } window.Date = FD; });
+    const p = await c.newPage(); p.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    await p.goto(url); await p.waitForFunction(() => !document.querySelector('#view').textContent.includes('Loading your records'), null, { timeout: 5000 }); await settle(p, 200);
+    await go(p, 'more');
+    const settings = await p.evaluate(() => [...document.querySelectorAll('#view .hint')].map(h => h.textContent).find(t => /^Export is available when this page is open in Claude\.$/.test(t)) || '');
+    await go(p, 'payments'); await p.click('.row:first-child summary'); await p.click('.row:first-child [data-act=receipt]'); await settle(p);
+    const r = await p.evaluate(() => ({ disabled: document.querySelector('#rc-img').disabled, hints: [...document.querySelectorAll('#sheet .hint')].filter(h => h.getClientRects().length).map(h => h.textContent) }));
+    const ax = await axOf(p, '#rc-img');
+    const why = r.hints.includes('Save as image is available when this page is open in Claude.');
+    check('B-22 a greyed-out “Save as image” says why, as Settings does for Export', !!settings && r.disabled && why && /available when this page is open in Claude/.test(ax.description), JSON.stringify({ settings, ...r, heard: ax && ax.description }));
+    await c.close();
+  });
+
+  await attempt('A-25 the Settings Save buttons, every delete, Export and Save as image say what they are doing while they work, and focus comes back', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    const btn = sel => page.evaluate(sel => { const b = document.querySelector(sel); return b && { text: b.textContent.trim(), disabled: b.disabled }; }, sel);
+    // A button on a page or in a dialog: press it, look at it while the work runs, then when it is done.
+    const part = fn => async (what, ...a) => { try { await fn(what, ...a); } catch (e) { bad.push(`${what}: ${String(e.message).split('\n')[0]}`); await page.keyboard.press('Escape').catch(() => {}); await settle(page); } };
+    const works = part(async (what, sel, busy, back) => {
+      const idle = await btn(sel);
+      await page.focus(sel); await page.keyboard.press('Enter'); await settle(page, 200);
+      const mid = await btn(sel);
+      await settle(page, 1200);
+      const end = await btn(sel), f = await focused(page);
+      if (!mid || mid.text !== busy || !mid.disabled || !end || end.text !== idle.text || end.disabled || !back(f)) bad.push(`${what}: ${JSON.stringify({ idle, mid, end })}, ${said(f)}`);
+    });
+    // A delete: the question stays open while it works, both its buttons off, then it closes and says it is done.
+    const deletes = part(async (what, opener, busy, done, back) => {
+      await opener();
+      await page.focus('#ask-yes'); await page.keyboard.press('Enter'); await settle(page, 200);
+      const mid = await page.evaluate(() => { const d = document.querySelector('#ask'); return d.open ? { text: d.querySelector('#ask-yes').textContent, disabled: d.querySelector('#ask-yes').disabled, cancelOff: d.querySelector('#ask-no').disabled } : { open: false }; });
+      await page.waitForFunction(() => !document.querySelector('#ask').open, null, { timeout: 20000 });
+      await page.waitForFunction(t => document.getElementById('toast').textContent === t, done, { timeout: 20000 }).catch(() => {}); await settle(page, 400);
+      const f = await focused(page), t = await page.evaluate(() => document.getElementById('toast').textContent);
+      if (mid.text !== busy || !mid.disabled || !mid.cancelOff || t !== done || !back(f)) bad.push(`${what}: ${JSON.stringify({ mid, toast: t })}, ${said(f)}`);
+    });
+    await page.evaluate(() => { window.__slow = { writes: 600, downloads: 600 }; });
+    await go(page, 'more');
+    await page.fill('#s-rate', '2.5'); await works('Save settings', '#settings-form button[type=submit]', 'Saving…', f => f.form === 'settings-form' && f.tag === 'BUTTON');
+    await page.fill('#s-biz', 'Example Lending (test)'); await works('Save details', '#biz-form button[type=submit]', 'Saving…', f => f.form === 'biz-form' && f.tag === 'BUTTON');
+    await page.fill('#s-enlate', 'Hello {name} (test)'); await works('Save messages', '#tpl-form button[type=submit]', 'Saving…', f => f.form === 'tpl-form' && f.tag === 'BUTTON');
+    await works('Export to Excel', '#view [data-act=export]', 'Exporting…', f => f.act === 'export');
+    await go(page, 'payments'); await page.click('.row:first-child summary'); await page.click('.row:first-child [data-act=receipt]'); await settle(page);
+    await works('Save as image', '#rc-img', 'Saving…', f => f.tag === 'BUTTON' && /Save as image/.test(f.text));
+    await closeSheet(page);
+    const heading = f => f.tag === 'H1';
+    await page.evaluate(() => { window.__slow = { writes: 0, downloads: 0 }; });
+    await go(page, 'loan-lex4'); await page.focus('#ph-tex4'); await page.setInputFiles('#ph-tex4', PNG); await settle(page, 400);
+    await page.evaluate(async () => { const db = await window.claude.use('db'); await db.doc('loans/ltest').set({ number: 9, borrowerId: 'btest', startDate: '2026-10-01', principal: 100, rate: 0.02, termMonths: null, notes: '', createdAt: '2026-10-27T00:00:00.000Z', updatedAt: '2026-10-27T00:00:00.000Z' }); await db.doc('borrowers/btest').set({ name: 'Test Borrower (example)', phone: '', notes: '', createdAt: '2026-10-27T00:00:00.000Z', updatedAt: '2026-10-27T00:00:00.000Z' }); });
+    await page.evaluate(() => { window.__slow = { writes: 600 }; });
+    await go(page, 'loan-lex4');
+    await deletes('delete a payment', () => menuPress(page, '[data-act=del-pay][data-id=pex24]'), 'Deleting…', 'Payment deleted', heading);
+    await deletes('delete a follow-up', () => menuPress(page, '[data-act=del-fu][data-id=fex1]'), 'Deleting…', 'Follow-up deleted', heading);
+    await deletes('delete a photo', async () => { await press(page, '.thumb[data-id=tex4]'); await press(page, '#lb-del'); }, 'Deleting…', 'Photo deleted', f => !f.body && f.inView);
+    await deletes('delete collateral', () => menuPress(page, '[data-act=del-title][data-id=tex4]'), 'Deleting…', 'Collateral record deleted', heading);
+    await go(page, 'loan-ltest');
+    await deletes('delete a loan', () => menuPress(page, '[data-act=del-loan][data-id=ltest]'), 'Deleting…', 'Loan deleted', f => heading(f) && f.text === 'Loans');
+    await go(page, 'borrower-btest');
+    await deletes('delete a borrower', () => menuPress(page, '[data-act=del-borrower][data-id=btest]'), 'Deleting…', 'Borrower deleted', f => heading(f) && f.text === 'Borrowers');
+    await page.evaluate(() => { window.__slow = { writes: 60 }; });
+    await go(page, 'more');
+    await deletes('clear sample data', () => press(page, '[data-act=remove-examples]'), 'Clearing…', 'Sample data cleared', f => heading(f));
+    check('A-25 the Settings Save buttons, every delete, Export and Save as image say what they are doing while they work, and focus comes back', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('Privacy: the business name box suggests “Your business name”, not a lender’s name', async () => {
+    ({ ctx, page } = await open()); await go(page, 'more');
+    const ph = await page.getAttribute('#s-biz', 'placeholder');
+    check('Privacy: the business name box suggests “Your business name”, not a lender’s name', ph === 'Your business name', `placeholder "${ph}"`);
     await ctx.close();
   });
 
