@@ -244,7 +244,7 @@ legend { padding: 0 6px; font-weight: 600; font-size: 14px; }
 .viewer figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
 .viewer img { display: block; max-width: 100%; max-height: calc(100vh - 120px); border-radius: 8px; margin: 0 auto; }
 .viewer figcaption { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 40; max-width: calc(100vw - 32px); background: var(--ink); color: var(--paper); padding: 10px 16px; border-radius: 10px; font-weight: 600; font-size: 14px; box-shadow: var(--shadow); }
+.toast { pointer-events: none; position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 40; max-width: calc(100vw - 32px); background: var(--ink); color: var(--paper); padding: 10px 16px; border-radius: 10px; font-weight: 600; font-size: 14px; box-shadow: var(--shadow); }
 .toast:empty { padding: 0; box-shadow: none; }
 
 @media (max-width: 560px) {
@@ -435,15 +435,21 @@ input, select, textarea { min-height: 44px; }
 .row-linked:has(.row-cover:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .row-linked .tel { position: relative; z-index: 1; }
 .tel { white-space: nowrap; } /* a phone number stays on one line */
-/* A-10 */
-.notice.stalled { display: flex; gap: 10px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+/* A-10; A-26: a notice with a button (Retry, Reload) */
+.notice.stalled, .notice.with-btn { display: flex; gap: 10px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 /* A-14: at phone width every control is at least 44 px high. Small links get the height as padding, taken back by a
    negative margin, so nothing on screen moves; the language switch grows. */
 @media (max-width: 560px) {
   .brand { padding-block: 6px; margin-block: -6px; }
   .crumbs a { padding-block: 11.5px; margin-block: -11.5px; }
-  .row-title a { padding-block: 10px; margin-block: -10px; }
-  .row-sub a:not(.tel), .detail-id .row-sub a.tel, .contact a.tel, .infobox a.tel, .sec-head p a { display: inline-block; padding-block: 12.5px; margin-block: -12.5px; position: relative; z-index: 1; }
+  /* B-18: a focus ring hugs the link's text, as at full width, not the taller tap area, so it doesn't cross the line
+     above or below. A name is padded on every side, its ring pulled back in by the padding less 2 px. */
+  .row-title a { padding: 10px; margin: -10px; }
+  .row-title a:focus-visible { outline-offset: -8px; }
+  /* Links in a line of small text are already above it: their tap height is an empty layer, not padding. */
+  .row-sub a:not(.tel), .detail-id .row-sub a.tel, .contact a.tel, .infobox a.tel, .sec-head p a { display: inline-block; position: relative; z-index: 1; }
+  :is(.row-sub a:not(.tel), .detail-id .row-sub a.tel, .contact a.tel, .infobox a.tel, .sec-head p a)::before { content: ""; position: absolute; inset: -12.5px 0; }
+  :is(.row-sub a:not(.tel), .detail-id .row-sub a.tel, .contact a.tel, .infobox a.tel, .sec-head p a):focus-visible { outline-offset: 0; } /* the box is a full line tall */
   .seg label { min-height: 44px; }
 }
 
@@ -507,10 +513,10 @@ input, select, textarea { min-height: 44px; }
     <div class="kpi"><div class="kpi-label">Interest collected</div><div class="kpi-num">—</div><div class="kpi-sub">Loading…</div></div>
     <div class="kpi"><div class="kpi-label">Collateral held</div><div class="kpi-num">—</div><div class="kpi-sub">Loading…</div></div>
   </div>
-  <div class="calm">Loading your records…</div>
+  <div class="calm" role="status">Loading your records…</div>
 </main>
 <dialog class="sheet" id="sheet" aria-labelledby="sheet-title"></dialog>
-<dialog class="sheet narrow" id="ask" aria-labelledby="ask-title"></dialog>
+<dialog class="sheet narrow" id="ask" aria-labelledby="ask-title" aria-describedby="ask-body"></dialog>
 <dialog class="viewer" id="lightbox" aria-label="Title photo"></dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -808,20 +814,32 @@ const Engine = (() => {
   }
 
   // The toast is a live region that stays in the page; only its text changes, so screen readers hear each message.
-  let toastTimer = 0;
-  function toast(msg, sticky = false) {
-    const t = $('#toast');
-    t.textContent = msg;
-    clearTimeout(toastTimer);
-    if (!sticky) toastTimer = setTimeout(() => { t.textContent = ''; }, 3400);
+  // While a dialog is open the toast sits inside it: there it shows above the dialog and its backdrop, and screen
+  // readers still hear it (they hear nothing outside an open dialog). When the dialog closes it goes back to the page.
+  let toastTimer = 0, toastHeld = null;
+  const toastEl = $('#toast');
+  function placeToast() {
+    const host = [...document.querySelectorAll('dialog[open]')].sort((a, b) => (a.dataset.opened || 0) - (b.dataset.opened || 0)).pop() || document.body;
+    if (toastEl.parentNode !== host) host.append(toastEl);
   }
+  function toast(msg, sticky = false) {
+    if (toastHeld) { toastHeld.push([msg, sticky]); return; } // a form is saving: show it once the form has closed
+    toastEl.textContent = msg;
+    clearTimeout(toastTimer);
+    if (!sticky) toastTimer = setTimeout(() => { toastEl.textContent = ''; }, 3400);
+  }
+  // A change that lost access to the ledger says "Reload"; it gets a Reload button.
+  const lostAccess = e => !!e && (e.code === 'revoked' || e.code === 'not_granted');
+  const RELOAD = '<button class="btn small" type="button" data-act="reload">Reload</button>';
+  function showError(line, text, reload) { line.textContent = text; if (reload) line.insertAdjacentHTML('beforeend', ' ' + RELOAD); }
   // A change that failed: a message that stays until it is closed and is read out at once (an alert dialog); closing it
   // puts focus back where it was. Messages that something worked stay toasts.
   async function failed(title, e) {
     console.error(e);
-    clearTimeout(toastTimer); $('#toast').textContent = ''; // drop a "…ing" toast
+    clearTimeout(toastTimer); toastEl.textContent = ''; // drop a "…ing" toast
     const d = $('#ask');
     while (d.open) await new Promise(r => d.addEventListener('close', r, { once: true }));
+    if (lostAccess(e)) { if (await ask({ title, body: esc(errText(e)), ok: 'Reload', no: 'Close', danger: false, alert: true })) location.reload(); return; }
     await ask({ title, body: esc(errText(e)), ok: 'OK', info: true, alert: true });
   }
   async function guarded(fn, title) { try { await fn(); } catch (e) { await failed(title, e); } }
@@ -1385,7 +1403,7 @@ const Engine = (() => {
         <h2>Business details</h2>
         <p class="lede" id="s-biz-note">Shown at the top of receipts and used as {lender} in reminder messages.</p>
         <div class="grid2">
-          ${field('s-biz', 'Business name', `<input id="s-biz" name="businessName" autocomplete="off" value="${esc(st.businessName)}" placeholder="e.g. Sok Lending">`, '', false, 's-biz-note')}
+          ${field('s-biz', 'Business name', `<input id="s-biz" name="businessName" autocomplete="off" value="${esc(st.businessName)}" placeholder="Your business name">`, '', false, 's-biz-note')}
           ${field('s-bizphone', 'Business phone', `<input id="s-bizphone" name="businessPhone" type="tel" autocomplete="off" value="${esc(st.businessPhone)}">`, '', false, 's-biz-note')}
         </div>
         <p class="form-error" role="alert"></p>
@@ -1436,10 +1454,10 @@ const Engine = (() => {
   }
   function statusBlock() {
     if (S.mode === 'nodb') return '<div class="notice">Your records are stored in your Claude account. Open this page in Claude while signed in to view and record loans.</div>';
-    if (S.mode === 'error') return `<div class="notice">${esc(S.error)}</div>`;
+    if (S.mode === 'error') return `<div class="notice with-btn" role="alert"><span>${esc(S.error)}</span>${RELOAD.replace('small', 'primary')}</div>`;
     if (S.mode === 'stalled') return `<div class="notice stalled" role="alert"><span>Your records are taking too long to load. Check your internet connection, then try again.</span><button class="btn primary" type="button" data-act="retry">Retry</button></div>`;
     return `<div class="kpis" role="group" aria-label="Summary">${['Outstanding principal', 'Interest overdue', 'Interest collected', 'Collateral held'].map(k => kpi(k, '—', 'Loading…')).join('')}</div>
-      <div class="calm">Loading your records…</div>`;
+      <div class="calm" role="status">Loading your records…</div>`;
   }
   // The screen's name: the tab title, and the heading screen readers hear when the screen changes.
   function screenName(r) {
@@ -1482,6 +1500,16 @@ const Engine = (() => {
   }
   // A button that disables itself while it saves loses focus; when it is done, focus goes back to it (or its redrawn copy).
   const focusMemo = btn => (btn && document.activeElement === btn ? remember(btn, view) : null);
+  // While a slow change runs its button says what it is doing ("Saving…") and can't be pressed again, even after a redraw.
+  const working = new Map(), idleLabel = new WeakMap();
+  function applyWorking() {
+    for (const [sel, label] of working) view.querySelectorAll(sel).forEach(b => { if (!idleLabel.has(b)) idleLabel.set(b, b.innerHTML); b.disabled = true; b.innerHTML = label; });
+  }
+  const startWorking = (sel, label) => { working.set(sel, label); applyWorking(); };
+  function stopWorking(sel) {
+    working.delete(sel);
+    view.querySelectorAll(sel).forEach(b => { if (idleLabel.has(b)) { b.innerHTML = idleLabel.get(b); idleLabel.delete(b); } b.disabled = false; });
+  }
   const refocus = mem => { if (mem && (!document.activeElement || document.activeElement === document.body)) { const el = recall(mem, view); if (el) el.focus({ preventScroll: true }); } };
 
   let pending = 0;
@@ -1499,13 +1527,14 @@ const Engine = (() => {
         : statusBlock();
     } catch (e) {
       console.error(e);
-      html = '<div class="notice">This page couldn’t be displayed. Reload to try again.</div>';
+      html = `<div class="notice with-btn" role="alert"><span>This page couldn’t be displayed. Reload to try again.</span>${RELOAD.replace('small', 'primary')}</div>`;
     }
     const name = screenName(r);
     // Every screen has a heading to move focus to; where none is shown, one is there for screen readers only.
     if (!/<h1[\s>]/.test(html)) html = `<h1 class="sr-only">${esc(name)}</h1>` + html;
     view.innerHTML = html;
     restoreForms();
+    applyWorking();
     scrollBoxes();
     screenHeading().tabIndex = -1;
     document.title = `${name} – KamChey Management`;
@@ -1570,7 +1599,7 @@ const Engine = (() => {
       const f = document.getElementById(id); if (!f) continue;
       const t = e.field && f.querySelector('#' + e.field);
       if (t) markField(t, e.text, false);
-      else { const line = f.querySelector('.form-error'); line.removeAttribute('role'); line.textContent = e.text; }
+      else { const line = f.querySelector('.form-error'); line.removeAttribute('role'); showError(line, e.text, e.reload); }
     }
   }
 
@@ -1585,6 +1614,7 @@ const Engine = (() => {
     openers.set(d, { hash: location.hash, mem: remember(ae && ae !== document.body ? ae : lastPressed, document) });
   };
   document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => {
+    placeToast();
     if (d.open) return; // opened again before this close event arrived, for example the receipt after a payment
     const o = openers.get(d); openers.delete(d);
     if (!o || location.hash !== o.hash) return; // a new screen: hashchange puts focus on its heading
@@ -1594,10 +1624,15 @@ const Engine = (() => {
     if (el) el.focus({ preventScroll: true });
   }));
 
+  // Open a dialog over the page; the toast goes with it (see placeToast). New content never takes the toast away.
+  let opened = 0;
+  function modal(d) { d.showModal(); d.dataset.opened = ++opened; placeToast(); }
+  function fill(d, html) { if (d.contains(toastEl)) document.body.append(toastEl); d.innerHTML = html; }
+
   function openSheet(html, { onSubmit, onMount }) {
     const d = $('#sheet');
     noteOpener(d);
-    d.innerHTML = html;
+    fill(d, html);
     const form = d.querySelector('form');
     const err = form.querySelector('.form-error');
     let dirty = false;
@@ -1610,12 +1645,17 @@ const Engine = (() => {
       const label = btn.innerHTML;
       btn.disabled = true; btn.textContent = 'Saving…';
       clearErrors();
+      toastHeld = [];
       try { await onSubmit(form); dirty = false; d.close(); }
       catch (ex) {
         if (!(ex instanceof UserError)) console.error(ex);
         const target = ex instanceof UserError && ex.field ? form.querySelector('#' + ex.field) : null;
-        if (!(target && markField(target, ex.message)) && err) err.textContent = errText(ex); // above the buttons, read out at once
-      } finally { btn.disabled = false; btn.innerHTML = label; }
+        if (!(target && markField(target, ex.message)) && err) showError(err, errText(ex), lostAccess(ex)); // above the buttons, read out at once
+      } finally {
+        btn.disabled = false; btn.innerHTML = label;
+        const held = toastHeld; toastHeld = null; placeToast();
+        if (held.length) toast(...held[held.length - 1]); // "Payment recorded" shows where the user is now: on the page, or over the next dialog
+      }
     });
     const tryClose = async () => {
       if (dirty && !await ask({ title: 'Discard changes?', body: 'The details you entered in this form will be lost.', ok: 'Discard' })) return;
@@ -1631,7 +1671,7 @@ const Engine = (() => {
       const upd = () => { echo.textContent = Engine.isDate(inp.value) ? `${WEEKDAY[new Date(inp.value + 'T00:00:00Z').getUTCDay()]}, ${fmtDate(inp.value)}` : ''; };
       inp.addEventListener('input', upd); inp.addEventListener('change', upd); upd();
     });
-    d.showModal();
+    modal(d);
     if (document.activeElement && document.activeElement.matches('.sheet-head [data-close]')) { const first = form.querySelector('.sheet-body select, .sheet-body input:not([type="checkbox"])'); if (first) first.focus(); }
   }
   const sheetShell = (title, body, submitLabel, main = true) => `<form novalidate>
@@ -1640,19 +1680,33 @@ const Engine = (() => {
     <div class="sheet-foot"><p class="form-error" role="alert"></p><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn${main ? ' primary' : ''}">${submitLabel}</button></div>
   </form>`;
 
-  function ask({ title, body, ok, danger = true, info = false, alert = false }) {
-    return new Promise(resolve => {
+  // A question. Its text describes the dialog (aria-describedby="ask-body"), so screen readers hear the facts with the title.
+  // With run, the dialog stays open while the change is made, its button saying what it is doing ("Deleting…");
+  // if the change fails, the promise is rejected once the dialog has closed.
+  function ask({ title, body, ok, no: noLabel = 'Cancel', danger = true, info = false, alert = false, busy = '', run = null }) {
+    return new Promise((resolve, reject) => {
       const d = $('#ask');
-      d.innerHTML = `<form novalidate><div class="sheet-head"><h2 id="ask-title">${esc(title)}</h2></div>
+      fill(d, `<form novalidate><div class="sheet-head"><h2 id="ask-title">${esc(title)}</h2></div>
         <div class="sheet-body"><p id="ask-body">${body}</p></div>
-        <div class="sheet-foot">${info ? '' : '<button type="button" class="btn" id="ask-no">Cancel</button>'}<button type="submit" class="btn ${info ? 'primary' : danger ? 'danger-fill' : 'primary'}" id="ask-yes">${esc(ok)}</button></div></form>`;
-      let result = false;
-      d.querySelector('form').addEventListener('submit', e => { e.preventDefault(); result = !info; d.close(); });
-      const no = d.querySelector('#ask-no'); if (no) no.addEventListener('click', () => d.close());
-      d.addEventListener('close', () => resolve(result), { once: true });
-      if (alert) { d.setAttribute('role', 'alertdialog'); d.setAttribute('aria-describedby', 'ask-body'); } else { d.removeAttribute('role'); d.removeAttribute('aria-describedby'); }
+        <div class="sheet-foot">${info ? '' : `<button type="button" class="btn" id="ask-no">${esc(noLabel)}</button>`}<button type="submit" class="btn ${info ? 'primary' : danger ? 'danger-fill' : 'primary'}" id="ask-yes">${esc(ok)}</button></div></form>`);
+      let result = false, failure = null, running = false;
+      const yes = d.querySelector('#ask-yes'), no = d.querySelector('#ask-no');
+      d.querySelector('form').addEventListener('submit', async e => {
+        e.preventDefault();
+        if (running) return;
+        result = !info;
+        if (run && result) {
+          running = true; yes.disabled = true; if (no) no.disabled = true; yes.textContent = busy || ok;
+          try { await run(); } catch (ex) { failure = ex; }
+        }
+        d.close();
+      });
+      if (no) no.addEventListener('click', () => d.close());
+      d.oncancel = e => { if (running) e.preventDefault(); };
+      d.addEventListener('close', () => (failure ? reject(failure) : resolve(result)), { once: true });
+      if (alert) d.setAttribute('role', 'alertdialog'); else d.removeAttribute('role');
       noteOpener(d);
-      d.showModal();
+      modal(d);
     });
   }
 
@@ -2023,8 +2077,10 @@ const Engine = (() => {
   }
   async function deleteFollowup(id) {
     const f = S.followups.get(id); if (!f) return;
-    if (!await ask({ title: 'Delete this follow-up?', body: `${esc(FU_KIND[f.kind] || 'Note')} on ${fmtDate(f.date)}${f.note ? `: “${esc(f.note)}”` : ''}.`, ok: 'Delete follow-up' })) return;
-    await guarded(async () => { await drop('followups/' + id); toast('Follow-up deleted'); }, 'The follow-up wasn’t deleted');
+    await guarded(async () => {
+      if (!await ask({ title: 'Delete this follow-up?', body: `${esc(FU_KIND[f.kind] || 'Note')} on ${fmtDate(f.date)}${f.note ? `: “${esc(f.note)}”` : ''}.`, ok: 'Delete follow-up', busy: 'Deleting…', run: () => drop('followups/' + id) })) return;
+      toast('Follow-up deleted');
+    }, 'The follow-up wasn’t deleted');
   }
 
   // ---------- reminders ----------
@@ -2057,9 +2113,12 @@ const Engine = (() => {
         const stop = e => e.stopPropagation();
         area.addEventListener('input', stop);
         let logged = false;
+        const err = form.querySelector('.form-error');
+        // If the note can't be saved, say so above the buttons (read out at once); the next Copy or link tries again.
         const log = async how => {
           if (logged) return; logged = true;
-          try { const now = new Date().toISOString(); await put('followups/' + newId('f'), { loanId: l.id, date: today(), kind: 'reminder', note: how, promiseDate: '', promiseAmount: 0, createdAt: now, updatedAt: now }); } catch (e) { console.error(e); logged = false; }
+          try { const now = new Date().toISOString(); await put('followups/' + newId('f'), { loanId: l.id, date: today(), kind: 'reminder', note: how, promiseDate: '', promiseAmount: 0, createdAt: now, updatedAt: now }); err.textContent = ''; }
+          catch (e) { console.error(e); logged = false; showError(err, `“Reminder sent” wasn’t added to this loan’s follow-ups. ${errText(e)}`, lostAccess(e)); }
         };
         const links = () => {
           const t = area.value;
@@ -2166,18 +2225,20 @@ const Engine = (() => {
       </div>
       ${S.settings.businessName ? '' : '<p class="hint">Add your business name in Settings to show it at the top of receipts.</p>'}
       <div class="send-btns">
-        <button class="btn primary" type="button" id="rc-img" ${S.downloads ? '' : 'disabled'}>${ico('download')}Save as image</button>
+        <button class="btn primary" type="button" id="rc-img" ${S.downloads ? '' : 'disabled aria-describedby="rc-img-note"'}>${ico('download')}Save as image</button>
         <button class="btn" type="button" id="rc-copy">${ico('copy')}Copy text</button>
         <a class="btn" id="rc-tg" href="https://t.me/share/url?url=${encodeURIComponent(text)}" target="_blank" rel="noopener">${ico('send')}Share to Telegram</a>
       </div>
+      ${S.downloads ? '' : '<p class="hint" id="rc-img-note">Save as image is available when this page is open in Claude.</p>'}
       <p class="hint">Save the image, then send it from your photos or files in Telegram. Share to Telegram sends the receipt as text.</p>`, 'Done', false), {
       onMount: form => {
         form.querySelector('#rc-copy').addEventListener('click', async () => toast(await copyText(text) ? 'Receipt copied' : 'Couldn’t copy the receipt.'));
         form.querySelector('#rc-img').addEventListener('click', async e => {
-          const btn = e.currentTarget; btn.disabled = true;
+          const btn = e.currentTarget, had = document.activeElement === btn, label = btn.innerHTML;
+          btn.disabled = true; btn.innerHTML = ico('download') + 'Saving…';
           try { const blob = await receiptPng(R); await S.downloads.save({ filename: `receipt-${R.no}-${R.p.date}.png`, data: blob }); toast('Receipt image saved'); }
           catch (ex) { console.error(ex); if (!(ex && ex.code === 'declined')) toast('The image couldn’t be saved. Try again.'); }
-          finally { btn.disabled = false; }
+          finally { btn.disabled = false; btn.innerHTML = label; if (had && btn.isConnected && (!document.activeElement || document.activeElement === document.body)) btn.focus(); }
         });
       },
       onSubmit: async () => {},
@@ -2193,32 +2254,39 @@ const Engine = (() => {
       await ask({ title: `Loan ${loanNo(l)} can’t be deleted`, body: `It has ${[pays && plural(pays, 'payment'), tits && plural(tits, 'collateral record')].filter(Boolean).join(' and ')}. If the loan was entered by mistake, delete those first.`, ok: 'OK', info: true });
       return;
     }
-    if (!await ask({ title: `Delete loan ${loanNo(l)}?`, body: `This permanently removes the ${money(Number(l.principal) || 0)} loan to ${esc(nameOf(l.borrowerId))}.`, ok: 'Delete loan' })) return;
     await guarded(async () => {
-      for (const f of [...S.followups.values()].filter(x => x.loanId === id)) await drop('followups/' + f.id);
-      await drop('loans/' + id); location.hash = 'loans'; toast('Loan deleted');
+      if (!await ask({ title: `Delete loan ${loanNo(l)}?`, body: `This permanently removes the ${money(Number(l.principal) || 0)} loan to ${esc(nameOf(l.borrowerId))}.`, ok: 'Delete loan', busy: 'Deleting…', run: async () => {
+        for (const f of [...S.followups.values()].filter(x => x.loanId === id)) await drop('followups/' + f.id);
+        await drop('loans/' + id);
+      } })) return;
+      location.hash = 'loans'; toast('Loan deleted');
     }, 'The loan wasn’t deleted');
   }
   async function deletePayment(id) {
     const p = S.payments.get(id); if (!p) return;
     const l = S.loans.get(p.loanId);
     const amt = (Number(p.interest) || 0) + (Number(p.principal) || 0);
-    if (!await ask({ title: 'Delete this payment?', body: `${money(amt)} received ${fmtDate(p.date)}${l ? ` for ${esc(nameOf(l.borrowerId))}, ${loanNo(l)}` : ''}. The loan’s balance and interest will be recalculated without it.`, ok: 'Delete payment' })) return;
-    await guarded(async () => { await drop('payments/' + id); toast('Payment deleted'); }, 'The payment wasn’t deleted');
+    await guarded(async () => {
+      if (!await ask({ title: 'Delete this payment?', body: `${money(amt)} received ${fmtDate(p.date)}${l ? ` for ${esc(nameOf(l.borrowerId))}, ${loanNo(l)}` : ''}. The loan’s balance and interest will be recalculated without it.`, ok: 'Delete payment', busy: 'Deleting…', run: () => drop('payments/' + id) })) return;
+      toast('Payment deleted');
+    }, 'The payment wasn’t deleted');
   }
   async function deleteBorrower(id) {
     const b = S.borrowers.get(id); if (!b) return;
     const n = [...S.loans.values()].filter(l => l.borrowerId === id).length;
     if (n) { await ask({ title: `${b.name} has ${plural(n, 'loan')}`, body: 'Delete their loans first if this borrower was added by mistake. Otherwise keep them for your records.', ok: 'OK', info: true }); return; }
-    if (!await ask({ title: `Delete ${b.name}?`, body: 'This permanently removes their contact details.', ok: 'Delete borrower' })) return;
-    await guarded(async () => { await drop('borrowers/' + id); location.hash = 'borrowers'; toast('Borrower deleted'); }, 'The borrower wasn’t deleted');
+    await guarded(async () => {
+      if (!await ask({ title: `Delete ${b.name}?`, body: 'This permanently removes their contact details.', ok: 'Delete borrower', busy: 'Deleting…', run: () => drop('borrowers/' + id) })) return;
+      location.hash = 'borrowers'; toast('Borrower deleted');
+    }, 'The borrower wasn’t deleted');
   }
   async function deleteTitle(id) {
     const t = S.titles.get(id); if (!t) return;
-    if (!await ask({ title: `Delete collateral record ${t.titleNumber || ''}?`, body: 'Only this record and its photos are removed. Make sure you know where the physical title is.', ok: 'Delete record' })) return;
     await guarded(async () => {
-      await drop('titles/' + id);
-      for (const a of Array.isArray(t.photos) ? t.photos : []) { try { if (S.assets) await S.assets.delete(a); } catch (e) { console.warn(e); } }
+      if (!await ask({ title: `Delete collateral record ${t.titleNumber || ''}?`, body: 'Only this record and its photos are removed. Make sure you know where the physical title is.', ok: 'Delete record', busy: 'Deleting…', run: async () => {
+        await drop('titles/' + id);
+        for (const a of Array.isArray(t.photos) ? t.photos : []) { try { if (S.assets) await S.assets.delete(a); } catch (e) { console.warn(e); } }
+      } })) return;
       toast('Collateral record deleted');
     }, 'The collateral record wasn’t deleted');
   }
@@ -2265,20 +2333,21 @@ const Engine = (() => {
   function showPhoto(titleId, assetId) {
     const t = S.titles.get(titleId) || {};
     const d = $('#lightbox');
-    d.innerHTML = `<figure><img src="/_blob/${esc(assetId)}" alt="Photo of title ${esc(t.titleNumber || '')}">
-      <figcaption><span class="deed">${esc(t.titleNumber || 'Title paper')}</span><span class="btns">${S.assets && S.canWrite ? '<button class="btn small danger" type="button" id="lb-del">Delete photo</button>' : ''}<button class="btn small" type="button" id="lb-close">Close</button></span></figcaption></figure>`;
+    fill(d, `<figure><img src="/_blob/${esc(assetId)}" alt="Photo of title ${esc(t.titleNumber || '')}">
+      <figcaption><span class="deed">${esc(t.titleNumber || 'Title paper')}</span><span class="btns">${S.assets && S.canWrite ? '<button class="btn small danger" type="button" id="lb-del">Delete photo</button>' : ''}<button class="btn small" type="button" id="lb-close">Close</button></span></figcaption></figure>`);
     d.querySelector('#lb-close').addEventListener('click', () => d.close());
     const del = d.querySelector('#lb-del');
     if (del) del.addEventListener('click', async () => { d.close(); await deletePhoto(titleId, assetId); });
     noteOpener(d);
-    d.showModal();
+    modal(d);
   }
   async function deletePhoto(titleId, assetId) {
-    if (!await ask({ title: 'Delete this photo?', body: 'This permanently removes the photo. The collateral record stays.', ok: 'Delete photo' })) return;
     await guarded(async () => {
-      const cur = (S.titles.get(titleId) || {}).photos || [];
-      await patch('titles/' + titleId, { photos: cur.filter(x => x !== assetId), updatedAt: new Date().toISOString() });
-      try { if (S.assets) await S.assets.delete(assetId); } catch (e) { console.warn(e); }
+      if (!await ask({ title: 'Delete this photo?', body: 'This permanently removes the photo. The collateral record stays.', ok: 'Delete photo', busy: 'Deleting…', run: async () => {
+        const cur = (S.titles.get(titleId) || {}).photos || [];
+        await patch('titles/' + titleId, { photos: cur.filter(x => x !== assetId), updatedAt: new Date().toISOString() });
+        try { if (S.assets) await S.assets.delete(assetId); } catch (e) { console.warn(e); }
+      } })) return;
       toast('Photo deleted');
     }, 'The photo wasn’t deleted');
   }
@@ -2290,22 +2359,22 @@ const Engine = (() => {
     const fus = [...S.followups.values()].filter(f => f.example || (exLoans.has(f.loanId) && f.kind === 'reminder'));
     const n = pays.length + titles.length + loans.length + borrowers.length + fus.length;
     if (!n) return;
-    if (!await ask({ title: 'Clear sample data?', body: `This deletes the sample borrowers, loans, payments and collateral (${plural(n, 'record')}). Records you added stay.`, ok: 'Clear sample data' })) return;
-    toast('Clearing sample data…', true);
     await guarded(async () => {
-      const keptLoan = new Set();
-      for (const p of pays) await drop('payments/' + p.id);
-      for (const t of titles) await drop('titles/' + t.id);
-      for (const f of fus) await drop('followups/' + f.id);
-      for (const l of loans) {
-        const own = [...S.payments.values()].some(p => p.loanId === l.id && !p.example) || [...S.titles.values()].some(t => t.loanId === l.id && !t.example) || [...S.followups.values()].some(f => f.loanId === l.id && !fus.includes(f));
-        if (own) { keptLoan.add(l.id); continue; }
-        await drop('loans/' + l.id);
-      }
-      for (const b of borrowers) {
-        const own = [...S.loans.values()].some(l => l.borrowerId === b.id && (!l.example || keptLoan.has(l.id)));
-        if (!own) await drop('borrowers/' + b.id);
-      }
+      if (!await ask({ title: 'Clear sample data?', body: `This deletes the sample borrowers, loans, payments and collateral (${plural(n, 'record')}). Records you added stay.`, ok: 'Clear sample data', busy: 'Clearing…', run: async () => {
+        const keptLoan = new Set();
+        for (const p of pays) await drop('payments/' + p.id);
+        for (const t of titles) await drop('titles/' + t.id);
+        for (const f of fus) await drop('followups/' + f.id);
+        for (const l of loans) {
+          const own = [...S.payments.values()].some(p => p.loanId === l.id && !p.example) || [...S.titles.values()].some(t => t.loanId === l.id && !t.example) || [...S.followups.values()].some(f => f.loanId === l.id && !fus.includes(f));
+          if (own) { keptLoan.add(l.id); continue; }
+          await drop('loans/' + l.id);
+        }
+        for (const b of borrowers) {
+          const own = [...S.loans.values()].some(l => l.borrowerId === b.id && (!l.example || keptLoan.has(l.id)));
+          if (!own) await drop('borrowers/' + b.id);
+        }
+      } })) return;
       location.hash = 'home';
       toast('Sample data cleared');
     }, 'The sample data wasn’t cleared');
@@ -2373,7 +2442,7 @@ const Engine = (() => {
   async function exportExcel(btn) {
     if (!S.downloads) { toast('Export is available when this page is open in Claude.'); return; }
     const memo = focusMemo(btn);
-    if (btn) btn.disabled = true;
+    startWorking('[data-act="export"]', ico('download') + 'Exporting…');
     try {
       const M = model();
       const LABEL = { active: 'Current', 'due-soon': 'Interest due soon', 'due-today': 'Interest due today', late: 'Interest overdue', overdue: 'Past maturity', closed: 'Settled', 'closed-owing': 'Settled, interest outstanding' };
@@ -2410,7 +2479,7 @@ const Engine = (() => {
     } catch (e) {
       console.error(e);
       if (!(e && e.code === 'declined')) toast(e && e.code === 'rate_limited' ? 'Another download is waiting. Try again in a moment.' : 'The file couldn’t be saved. Try again.');
-    } finally { if (btn) btn.disabled = false; refocus(memo); }
+    } finally { stopWorking('[data-act="export"]'); refocus(memo); }
   }
 
   // ---------- events ----------
@@ -2419,7 +2488,7 @@ const Engine = (() => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
     const id = el.dataset.id;
-    if (S.mode !== 'ready' && !['photo', 'retry'].includes(el.dataset.act)) return;
+    if (S.mode !== 'ready' && !['photo', 'retry', 'reload'].includes(el.dataset.act)) return;
     switch (el.dataset.act) {
       case 'new-loan': loanForm(null, el.dataset.borrower); break;
       case 'edit-loan': if (S.loans.get(id)) loanForm(S.loans.get(id)); break;
@@ -2447,6 +2516,7 @@ const Engine = (() => {
       case 'export': exportExcel(el); break;
       case 'remove-examples': removeExamples(); break;
       case 'retry': retry(); break;
+      case 'reload': location.reload(); break;
     }
   });
   document.addEventListener('input', e => {
@@ -2484,18 +2554,18 @@ const Engine = (() => {
       // Standard wording is stored as blank, so later improvements to it still reach this ledger.
       for (const k of Object.keys(TPL)) { const v = fv(form, k); changes[k] = v === TPL[k] ? '' : v; }
     }
-    const btn = form.querySelector('[type="submit"]');
+    const btn = form.querySelector('[type="submit"]'), busy = `#${form.id} [type="submit"]`;
     const memo = focusMemo(btn);
-    btn.disabled = true;
+    startWorking(busy, 'Saving…');
     try { await saveSettings(changes); delete S.ui.drafts[form.id]; toast(form.id === 'tpl-form' ? 'Messages saved' : form.id === 'biz-form' ? 'Details saved' : 'Settings saved'); }
     catch (ex) {
       console.error(ex);
-      S.ui.formErrors[form.id] = { text: errText(ex) };
+      S.ui.formErrors[form.id] = { text: errText(ex), reload: lostAccess(ex) };
       const line = (document.getElementById(form.id) || form).querySelector('.form-error'); // the form may have been redrawn
-      line.setAttribute('role', 'alert'); line.textContent = S.ui.formErrors[form.id].text; // above the Save button, read out at once
+      line.setAttribute('role', 'alert'); showError(line, S.ui.formErrors[form.id].text, S.ui.formErrors[form.id].reload); // above the Save button, read out at once
       line.scrollIntoView({ block: 'nearest' });
     }
-    finally { btn.disabled = false; refocus(memo); }
+    finally { stopWorking(busy); refocus(memo); }
   });
   document.addEventListener('error', e => {
     const img = e.target;
