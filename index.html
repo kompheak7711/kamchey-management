@@ -376,8 +376,11 @@ input, select, textarea { min-height: 44px; }
 .age-num { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .age.is-zero .age-num { color: var(--muted); font-weight: 500; }
 .age-sub { font-size: 12.5px; color: var(--muted); }
+.aging-note { margin: 8px 2px 0; font-size: 13px; font-weight: 600; color: var(--muted); } /* B-05: "1 loan past maturity" */
 .row-title a { color: inherit; text-decoration: none; }
 .row-title a:hover { text-decoration: underline; }
+/* B-04: on Today and Payments the borrower's name is the way to the loan, so it looks like a link without hovering. */
+.row-title a:not(.row-cover) { color: var(--accent); text-decoration: underline; }
 .row-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .row-btns .btn .ico { width: 16px; height: 16px; }
 .fu-kind { font-weight: 600; }
@@ -859,6 +862,11 @@ const Engine = (() => {
     return { asOf, pays, titles, byBorrower, fus, calc };
   }
   const isBehind = c => ['late', 'overdue', 'due-today', 'closed-owing'].includes(c.status);
+  // B-05: in arrears means interest still unpaid after its due date. A loan past maturity with its interest paid is not
+  // in arrears. Today's card, its three aging tiles and the Loans filter "In arrears" all use this rule.
+  const inArrears = c => c.interestOwed > 0.004 && c.daysLate > 0;
+  const AGES = [['late1', '1–30 days late'], ['late2', '31–60 days late'], ['late3', '61+ days late']];
+  const ageOf = c => (!inArrears(c) ? 0 : c.daysLate <= 30 ? 1 : c.daysLate <= 60 ? 2 : 3); // which aging tile, 1 to 3
   const RANK = { overdue: 0, late: 1, 'due-today': 2, 'due-soon': 3, active: 4, 'closed-owing': 5, closed: 6 };
   const readyToReturn = (t, M) => {
     if (t.status === 'Returned') return false;
@@ -904,12 +912,14 @@ const Engine = (() => {
     const b = a.b || {};
     const num = telNum(b.phone);
     const btns = [];
-    if (num) btns.push(`<a class="btn small" href="tel:${esc(num)}">${ico('phone')}Call</a>`);
-    if (a.remind) btns.push(`<button class="btn small w" type="button" data-act="remind" data-loan="${a.loanId}">${ico('send')}Remind</button>`);
-    if (a.pay) btns.push(`<button class="btn small w" type="button" data-act="pay" data-loan="${a.loanId}">${ico('banknote')}Record payment</button>`);
-    if (a.returnId) btns.push(`<button class="btn small w" type="button" data-act="return-title" data-id="${a.returnId}">${ico('file-check')}Mark as returned</button>`);
+    // B-07: each button's name says whose it is, so a list of them can be told apart without seeing the row.
+    const who = esc(b.name || 'Unknown borrower');
+    if (num) btns.push(`<a class="btn small" href="tel:${esc(num)}" aria-label="Call ${who}">${ico('phone')}Call</a>`);
+    if (a.remind) btns.push(`<button class="btn small w" type="button" data-act="remind" data-loan="${a.loanId}" aria-label="Remind ${who}, ${a.no}">${ico('send')}Remind</button>`);
+    if (a.pay) btns.push(`<button class="btn small w" type="button" data-act="pay" data-loan="${a.loanId}" aria-label="Record payment, ${a.no}, ${who}">${ico('banknote')}Record payment</button>`);
+    for (const t of a.returns || []) btns.push(`<button class="btn small w" type="button" data-act="return-title" data-id="${t.id}" aria-label="Mark as returned, title ${esc(t.no)}, ${a.no}">${ico('file-check')}${a.returns.length > 1 ? `Mark ${esc(t.no)} as returned` : 'Mark as returned'}</button>`);
     const lead = a.stub || `<div class="row-ico ${a.tone}">${ico(a.icon)}</div>`;
-    return `<div class="row stubbed">${lead}
+    return `<div class="row stubbed" role="listitem">${lead}
       <div class="row-main"><div class="row-title"><a href="#loan-${a.loanId}">${esc(b.name || 'Unknown borrower')}</a> <span class="loan-no">${a.no}</span></div>
         <div class="row-sub">${a.text}${b.phone ? ` · ${telLink(b.phone)}` : ''}</div>
         ${a.chips ? `<div class="row-chips">${a.chips}</div>` : ''}
@@ -922,19 +932,20 @@ const Engine = (() => {
     if (!loans.length) return exampleBanner() + emptyHome();
     const ym = M.asOf.slice(0, 7), year = M.asOf.slice(0, 4);
     const week = Engine.addDays(M.asOf, 7);
-    let lent = 0, open = 0, owed = 0, behind = 0, dueMonth = 0, collected = 0, earnedYear = 0;
+    // B-25: one window for "due soon", 7 days, for the card and the list below it.
+    const soon = c => !c.closed && c.next && c.next.due > M.asOf && c.next.due <= week && c.next.interest - c.next.paid > 0.004;
+    let lent = 0, open = 0, owed = 0, behind = 0, pastDue = 0, dueMonth = 0, collected = 0, earnedYear = 0;
     let dueToday = 0, dueTodayN = 0, dueWeek = 0, dueWeekN = 0;
     const ages = [{ n: 0, amt: 0 }, { n: 0, amt: 0 }, { n: 0, amt: 0 }];
     for (const l of loans) {
       const c = M.calc.get(l.id); if (!c) continue;
       if (!c.closed) { lent += c.outstanding; open++; }
-      if (c.interestOwed > 0.004) owed += c.interestOwed;
-      if (c.status === 'overdue' || (c.interestOwed > 0.004 && c.daysLate > 0)) behind++;
+      if (inArrears(c)) { owed += c.interestOwed; behind++; const g = ages[ageOf(c) - 1]; g.n++; g.amt += c.interestOwed; } // the card is the sum of the tiles
+      if (c.status === 'overdue') pastDue++;
       for (const p of c.periods.concat(c.next ? [c.next] : [])) if (p.due.slice(0, 7) === ym) dueMonth += p.interest;
       const today_ = c.periods.filter(p => p.due === M.asOf).reduce((s, p) => s + p.interest - p.paid, 0);
       if (today_ > 0.004) { dueToday += today_; dueTodayN++; }
-      if (!c.closed && c.next && c.next.due > M.asOf && c.next.due <= week && c.next.interest - c.next.paid > 0.004) { dueWeek += c.next.interest - c.next.paid; dueWeekN++; }
-      if (c.interestOwed > 0.004 && c.daysLate > 0) { const g = ages[c.daysLate <= 30 ? 0 : c.daysLate <= 60 ? 1 : 2]; g.n++; g.amt += c.interestOwed; }
+      if (soon(c)) { dueWeek += c.next.interest - c.next.paid; dueWeekN++; }
     }
     for (const p of S.payments.values()) {
       const d = String(p.date);
@@ -944,6 +955,7 @@ const Engine = (() => {
     const held = [...S.titles.values()].filter(t => t.status !== 'Returned');
     const heldValue = held.reduce((s, t) => s + (Number(t.value) || 0), 0);
 
+    // B-06: one row per loan. A loan past maturity with interest overdue shows once, with both chips and one set of buttons.
     const att = [];
     for (const l of loans) {
       const c = M.calc.get(l.id); if (!c) continue;
@@ -951,49 +963,61 @@ const Engine = (() => {
       const pr = latestPromise(M, l.id);
       const pchip = pr && pr.state !== 'kept' && !c.closed ? promiseChip(pr.f, pr.state) : '';
       const base = { loanId: l.id, b, no: loanNo(l), icon: 'clock', tone: 'bad', remind: true, pay: true };
-      if (c.status === 'overdue') att.push({ ...base, icon: 'alert', sev: 5, text: `Matured ${fmtDate(c.maturity)}. ${money(c.outstanding)} principal outstanding.`, chips: chip(`${plural(Engine.daysBetween(c.maturity, M.asOf), 'day')} past maturity`, 'bad') + (c.interestOwed > 0.004 ? '' : pchip), remind: c.interestOwed > 0.004 });
-      if (!c.closed && c.interestOwed > 0.004) att.push({ ...base, tone: c.daysLate > 0 ? 'bad' : 'warn', sev: pr && pr.state === 'broken' ? 4 : c.daysLate > 0 ? 3 : 2, text: `${money(c.interestOwed)} interest overdue since ${fmtDate(c.firstUnpaid && c.firstUnpaid.due)}.`, chips: (c.daysLate > 0 ? chip(`${plural(c.daysLate, 'day')} overdue`, 'bad') : chip('Due today', 'warn')) + pchip });
-      if (c.closed && c.interestOwed > 0.004) att.push({ ...base, tone: 'warn', sev: 2, text: `Principal repaid. ${money(c.interestOwed)} interest still outstanding.`, chips: chip('Interest outstanding', 'warn') });
+      if (c.closed) {
+        if (c.interestOwed > 0.004) att.push({ ...base, tone: 'warn', sev: 2, text: `Principal repaid. ${money(c.interestOwed)} interest still outstanding.`, chips: chip('Interest outstanding', 'warn') });
+        continue;
+      }
+      const past = c.status === 'overdue', owes = c.interestOwed > 0.004;
+      if (!past && !owes) continue;
+      att.push({ ...base, icon: past ? 'alert' : 'clock', tone: past || c.daysLate > 0 ? 'bad' : 'warn', remind: owes,
+        sev: past ? 5 : pr && pr.state === 'broken' ? 4 : c.daysLate > 0 ? 3 : 2,
+        text: [past && `Matured ${fmtDate(c.maturity)}. ${money(c.outstanding)} principal outstanding.`, owes && `${money(c.interestOwed)} interest overdue since ${fmtDate(c.firstUnpaid && c.firstUnpaid.due)}.`].filter(Boolean).join(' '),
+        chips: (past ? chip(`${plural(Engine.daysBetween(c.maturity, M.asOf), 'day')} past maturity`, 'bad') : '') + (owes ? (c.daysLate > 0 ? chip(`${plural(c.daysLate, 'day')} overdue`, 'bad') : chip('Due today', 'warn')) : '') + pchip });
     }
-    for (const t of held) {
-      if (!readyToReturn(t, M)) continue;
-      const l = S.loans.get(t.loanId), b = S.borrowers.get(l.borrowerId) || {};
-      att.push({ loanId: l.id, b, no: loanNo(l), icon: 'file-check', tone: 'accent', sev: 1, returnId: t.id, text: `Loan settled. Return title ${esc(t.titleNumber || '')}${t.keptAt ? ` (stored in ${esc(t.keptAt)})` : ''}.`, chips: chip('Ready to return', 'accent') });
+    for (const [loanId, ts] of groupBy(held.filter(t => readyToReturn(t, M)), t => t.loanId)) {
+      const l = S.loans.get(loanId), b = S.borrowers.get(l.borrowerId) || {};
+      const one = t => `${esc(t.titleNumber || '')}${t.keptAt ? ` (stored in ${esc(t.keptAt)})` : ''}`;
+      const all = ts.length > 1 ? `${ts.slice(0, -1).map(one).join(', ')} and ${one(ts[ts.length - 1])}` : one(ts[0]);
+      att.push({ loanId, b, no: loanNo(l), icon: 'file-check', tone: 'accent', sev: 1, returns: ts.map(t => ({ id: t.id, no: t.titleNumber || '' })), text: `Loan settled. Return title${ts.length > 1 ? 's' : ''} ${all}.`, chips: chip('Ready to return', 'accent') });
     }
     att.sort((a, b) => b.sev - a.sev);
 
-    const horizon = Engine.addDays(M.asOf, 14);
     const up = loans.map(l => ({ l, c: M.calc.get(l.id), b: S.borrowers.get(l.borrowerId) }))
-      .filter(x => x.c && !x.c.closed && x.c.next && x.c.next.due <= horizon && x.c.next.paid < x.c.next.interest - 0.004)
+      .filter(x => x.c && soon(x.c))
       .sort((a, b) => cmp(a.c.next.due, b.c.next.due));
     const upSum = up.reduce((s, x) => s + x.c.next.interest - x.c.next.paid, 0);
     const [ty, tm, td] = M.asOf.split('-').map(Number);
-    const AGE = ['1–30 days late', '31–60 days late', '61+ days late'];
+    // B-26: a tile opens only its own loans; a tile with none is plain text.
+    const tile = (g, i) => {
+      const inner = `<span class="age-label">${AGES[i][1]}</span><span class="age-num">${money(g.amt)}</span><span class="age-sub">${g.n ? plural(g.n, 'loan') : 'None'}</span>`;
+      return g.n ? `<a class="age a${i + 1}" href="#loans" data-act="loan-filter" data-v="${AGES[i][0]}">${inner}</a>` : `<div class="age a${i + 1} is-zero">${inner}</div>`;
+    };
 
     return `${exampleBanner()}${backupBanner()}
       <section>
         <div class="sec-head"><h2>Today</h2><p class="today-date">${WEEKDAY[new Date(Date.UTC(ty, tm - 1, td)).getUTCDay()]}, ${fmtDate(M.asOf)}</p></div>
         <div class="kpis" role="group" aria-label="Today">
           ${kpi('Interest due today', moneyShort(dueToday), dueTodayN ? plural(dueTodayN, 'loan') : 'Nothing due today', dueToday > 0.004 ? 'warn' : '')}
-          ${kpi('Due in the next 7 days', moneyShort(dueWeek), dueWeekN ? plural(dueWeekN, 'loan') : 'Nothing due this week')}
+          ${kpi('Due in the next 7 days', moneyShort(dueWeek), dueWeekN ? plural(dueWeekN, 'loan') : 'Nothing due in the next 7 days')}
           ${kpi('Interest overdue', moneyShort(owed), behind ? `${plural(behind, 'loan')} in arrears` : 'All loans current', owed > 0.004 ? 'bad' : '')}
           ${kpi(`Collected in ${MONTH[tm - 1]}`, moneyShort(collected), `of ${moneyShort(dueMonth)} due`)}
         </div>
-        <div class="aging" role="group" aria-label="Overdue interest by days late">${ages.map((g, i) => `<a class="age a${i + 1} ${g.n ? '' : 'is-zero'}" href="#loans" data-act="loan-filter" data-v="behind"><span class="age-label">${AGE[i]}</span><span class="age-num">${money(g.amt)}</span><span class="age-sub">${g.n ? plural(g.n, 'loan') : 'None'}</span></a>`).join('')}</div>
+        <div class="aging" role="group" aria-label="Overdue interest by days late">${ages.map(tile).join('')}</div>
+        ${pastDue ? `<p class="aging-note">${plural(pastDue, 'loan')} past maturity</p>` : ''}
       </section>
       <section>
-        <div class="sec-head"><h2>Action required</h2><p>${att.length ? plural(att.length, 'item') : ''}</p></div>
-        ${att.length ? `<div class="list">${att.map(actionRow).join('')}</div>`
+        <div class="sec-head"><h2>Action required</h2><p>${att.length ? plural(att.length, 'loan') : ''}</p></div>
+        ${att.length ? `<div class="list" role="list">${att.map(actionRow).join('')}</div>`
         : '<div class="calm">No overdue payments or collateral to return.</div>'}
       </section>
       <section>
-        <div class="sec-head"><h2>Upcoming interest (next 14 days)</h2><p>${up.length ? `${money(upSum)} expected` : ''}</p></div>
-        ${up.length ? `<div class="list">${up.map(({ l, c, b }) => {
+        <div class="sec-head"><h2>Due in the next 7 days</h2><p>${up.length ? `${money(upSum)} expected` : ''}</p></div>
+        ${up.length ? `<div class="list" role="list">${up.map(({ l, c, b }) => {
           const [, m, d] = c.next.due.split('-').map(Number);
           return actionRow({ loanId: l.id, b, no: loanNo(l), remind: true, stub: `<div class="stub" aria-hidden="true"><b>${d}</b><span>${MON[m - 1]}</span></div>`,
             text: `Due ${fmtDate(c.next.due)} (${dayWord(Engine.daysBetween(M.asOf, c.next.due))})`,
             side: `<div class="row-side"><div class="amt">${money(c.next.interest - c.next.paid)}</div><div class="row-sub">${pct(c.rate)} of ${moneyShort(c.next.balance)}</div></div>` });
-        }).join('')}</div>` : '<div class="calm">No interest is due in the next 14 days.</div>'}
+        }).join('')}</div>` : '<div class="calm">No interest is due in the next 7 days.</div>'}
       </section>
       <section>
         <div class="sec-head"><h2>Portfolio</h2><p><a href="#reports">Monthly report</a></p></div>
@@ -1039,16 +1063,19 @@ const Engine = (() => {
 
   function viewLoans(M) {
     const items = [...S.loans.values()].map(l => ({ l, c: M.calc.get(l.id), b: S.borrowers.get(l.borrowerId) })).filter(x => x.c);
-    const F = { open: x => !x.c.closed, behind: x => isBehind(x.c), closed: x => x.c.closed, all: () => true };
+    const F = { open: x => !x.c.closed, behind: x => inArrears(x.c), closed: x => x.c.closed, all: () => true };
     const LABEL = { open: 'Active', behind: 'In arrears', closed: 'Settled', all: 'All' };
+    // An aging tile on Today opens its own loans: while one is chosen it shows as a fifth filter.
+    AGES.forEach(([k, label], i) => { F[k] = x => ageOf(x.c) === i + 1; LABEL[k] = label; });
     const f = F[S.ui.loanFilter] ? S.ui.loanFilter : 'open';
+    const pills = ['open', 'behind', 'closed', 'all'].concat(['open', 'behind', 'closed', 'all'].includes(f) ? [] : [f]);
     const q = S.ui.loanQ.trim().toLowerCase();
     const titleNos = id => (M.titles.get(id) || []).map(t => t.titleNumber).join(' ');
     const rows = items.filter(F[f]).filter(x => !q || [x.b && x.b.name, x.b && x.b.phone, loanNo(x.l), titleNos(x.l.id)].join(' ').toLowerCase().includes(q)).sort(sortLoans);
     return `<div class="page-head"><div><h1>Loans</h1><p class="lede">${plural(items.filter(F.open).length, 'active loan')} · ${plural(items.filter(F.closed).length, 'settled loan')}</p></div>
         <button class="btn primary w" type="button" data-act="new-loan">${ico('plus')}New loan</button></div>
       <div class="toolbar">
-        <div class="filters" role="group" aria-label="Filter loans">${Object.keys(F).map(k => `<button type="button" class="filter" data-act="loan-filter" data-v="${k}" aria-pressed="${k === f}">${LABEL[k]} <span class="count">${items.filter(F[k]).length}</span></button>`).join('')}</div>
+        <div class="filters" role="group" aria-label="Filter loans">${pills.map(k => `<button type="button" class="filter" data-act="loan-filter" data-v="${k}" aria-pressed="${k === f}">${LABEL[k]} <span class="count">${items.filter(F[k]).length}</span></button>`).join('')}</div>
         <input class="search" id="loan-q" type="search" placeholder="Search by name, phone, loan or title number" aria-label="Search loans" value="${esc(S.ui.loanQ)}">
       </div>
       ${rows.length ? `<div class="list">${rows.map(loanRow).join('')}</div>`
@@ -1124,7 +1151,7 @@ const Engine = (() => {
       </section>
       <section>
         <div class="sec-head"><h2>Payments</h2><p>Interest ${money(c.interestPaid)} · principal ${money(c.repaid)}</p></div>
-        ${pays.length ? `<div class="list">${pays.map(p => payRow(p, false)).join('')}</div>`
+        ${pays.length ? `<div class="list" role="list">${pays.map(p => payRow(p, false)).join('')}</div>`
           : `<div class="calm">No payments recorded.${c.closed ? '' : ` First interest payment due ${fmtDate(Engine.addMonths(l.startDate, 1))}.`}</div>`}
       </section>
       <section>
@@ -1145,13 +1172,13 @@ const Engine = (() => {
     const num = telNum(b.phone);
     return `<section>
       <div class="sec-head"><h2>Follow-ups</h2><div class="btns w">${num ? `<a class="btn small" href="tel:${esc(num)}">${ico('phone')}Call</a>` : ''}${reminderFacts(l, c) ? `<button class="btn small" type="button" data-act="remind" data-loan="${l.id}">${ico('send')}Remind</button>` : ''}<button class="btn small" type="button" data-act="add-fu" data-loan="${l.id}">${ico('plus')}Add follow-up</button></div></div>
-      ${list.length ? `<div class="list">${list.map(f => {
+      ${list.length ? `<div class="list" role="list">${list.map(f => {
         const st = promiseState(f, pays, M.asOf);
-        return `<div class="row"><div class="row-main">
+        return `<div class="row" role="listitem"><div class="row-main">
             <div class="row-title">${fmtDate(f.date)} · <span class="fu-kind">${esc(FU_KIND[f.kind] || 'Note')}</span></div>
             ${f.note ? `<div class="row-sub">${esc(f.note)}</div>` : ''}
             ${st ? `<div class="row-chips">${promiseChip(f, st)}</div>` : ''}</div>
-          <div class="row-side pay-side">${dotsMenu('Follow-up actions', menuItem('edit-fu', f.id, 'Edit follow-up', 'pencil') + '<hr>' + menuItem('del-fu', f.id, 'Delete follow-up', 'trash', true))}</div></div>`;
+          <div class="row-side pay-side">${dotsMenu(`Follow-up actions, ${esc(FU_KIND[f.kind] || 'Note')}, ${fmtDate(f.date)}${f.note ? `, ${esc(f.note.length > 40 ? f.note.slice(0, 40) + '…' : f.note)}` : ''}`, menuItem('edit-fu', f.id, 'Edit follow-up', 'pencil') + '<hr>' + menuItem('del-fu', f.id, 'Delete follow-up', 'trash', true))}</div></div>`;
       }).join('')}</div>` : `<div class="calm">No calls, visits or promises noted yet.${num ? ` Phone: ${telLink(b.phone)}.` : ''}</div>`}
     </section>`;
   }
@@ -1286,13 +1313,14 @@ const Engine = (() => {
     const l = S.loans.get(p.loanId), b = l && S.borrowers.get(l.borrowerId);
     const i = Number(p.interest) || 0, pr = Number(p.principal) || 0;
     const what = [i ? `Interest ${money(i)}` : '', pr ? `principal ${money(pr)}` : ''].filter(Boolean).join(' + ');
-    return `<div class="row">
+    const whose = [fmtDate(p.date), l && ((b && b.name) || 'Unknown borrower'), l && loanNo(l), money(i + pr)].filter(Boolean).join(', ');
+    return `<div class="row" role="listitem">
       <div class="row-main">
         <div class="row-title">${fmtDate(p.date)}${showLoan ? (l ? ` · <a href="#loan-${l.id}">${esc((b && b.name) || 'Unknown borrower')}</a> <span class="loan-no">${loanNo(l)}</span>` : ' · Deleted loan') : ''}</div>
         <div class="row-sub">${what}${p.method ? ' · ' + esc(p.method) : ''}${p.notes ? ' · ' + esc(p.notes) : ''}</div>
       </div>
       <div class="row-side pay-side"><div class="amt">${money(i + pr)}</div>
-        ${dotsMenu('Payment actions', menuItem('receipt', p.id, 'Receipt', 'receipt') + menuItem('edit-pay', p.id, 'Edit payment', 'pencil') + '<hr>' + menuItem('del-pay', p.id, 'Delete payment', 'trash', true))}
+        ${dotsMenu(`Payment actions, ${esc(whose)}`, menuItem('receipt', p.id, 'Receipt', 'receipt') + menuItem('edit-pay', p.id, 'Edit payment', 'pencil') + '<hr>' + menuItem('del-pay', p.id, 'Delete payment', 'trash', true))}
       </div></div>`;
   }
 
@@ -1313,7 +1341,7 @@ const Engine = (() => {
       ${shown.length ? [...groups.entries()].map(([m, list]) => {
         const i = list.reduce((s, p) => s + (Number(p.interest) || 0), 0), pr = list.reduce((s, p) => s + (Number(p.principal) || 0), 0);
         return `<section><div class="month-head"><h2>${fmtMonth(m)}</h2><span>Interest ${money(i)}${pr ? ` · principal ${money(pr)}` : ''}</span></div>
-          <div class="list">${list.map(p => payRow(p, true)).join('')}</div></section>`;
+          <div class="list" role="list">${list.map(p => payRow(p, true)).join('')}</div></section>`;
       }).join('') : `<div class="calm">${pays.length ? 'No payments match your search.' : 'No payments recorded.'}</div>`}`;
   }
 
