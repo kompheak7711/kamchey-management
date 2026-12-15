@@ -988,6 +988,7 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     const asked = await page.evaluate(() => ({ open: document.querySelector('#ask').open, title: (document.querySelector('#ask-title') || {}).textContent, body: (document.querySelector('#ask-body') || {}).textContent }));
     if (asked.open) { await press(page, '#ask-no'); }
     const w1 = await writes(), focusAfter = await page.evaluate(() => document.activeElement.closest('form') && document.activeElement.closest('form').id);
+    await page.check('#s-days'); // after Cancel the form shows the rule in force again (B-15)
     await press(page, '#settings-form button[type=submit]');
     if (await page.evaluate(() => document.querySelector('#ask').open)) await press(page, '#ask-yes');
     const saved = await page.evaluate(() => (window.__store.get('settings/main') || {}).partialMonth);
@@ -1714,6 +1715,117 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
       await ctx.close();
     }
     check('B-34 on a phone the chart’s month names are at least 12 px, every one in full and none on top of another', !bad.length, bad.join('; '));
+  });
+
+
+  // 13. Settings is safe to edit (audit 2 rows B-10, B-11, B-13 with A-22, B-15, B-16, B-31).
+  const settingsDoc = p => p.evaluate(() => window.__store.get('settings/main') || {});
+  await attempt('B-10 text typed in Settings and not saved is still there after leaving and coming back, and each form with changes says “Not saved”', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    const marks = () => page.evaluate(() => Object.fromEntries(['settings-form', 'biz-form', 'tpl-form'].map(id => { const f = document.getElementById(id), m = [...f.querySelectorAll('*')].find(x => x.textContent.trim() === 'Not saved' && !x.children.length); return [id, !!(m && m.getClientRects().length)]; })));
+    await go(page, 'more');
+    const fresh = await marks();
+    if (Object.values(fresh).some(Boolean)) bad.push(`marked before any change: ${JSON.stringify(fresh)}`);
+    await page.fill('#s-rate', '2.5'); await page.fill('#s-biz', 'Typed, not saved (test)'); await page.fill('#s-enlate', 'Hello {name}, {amount} by {due}. (test)');
+    await go(page, 'loans'); await go(page, 'more');
+    const kept = await page.evaluate(() => ({ rate: document.getElementById('s-rate').value, biz: document.getElementById('s-biz').value, en: document.getElementById('s-enlate').value }));
+    if (kept.rate !== '2.5' || kept.biz !== 'Typed, not saved (test)' || kept.en !== 'Hello {name}, {amount} by {due}. (test)') bad.push(`after coming back: ${JSON.stringify(kept)}`);
+    const back = await marks();
+    if (!back['settings-form'] || !back['biz-form'] || !back['tpl-form']) bad.push(`“Not saved” shown: ${JSON.stringify(back)}`);
+    const ax = await axOf(page, '#biz-form button[type=submit]');
+    if (!ax || !/Not saved/.test(ax.description)) bad.push(`Save details is not described as not saved: "${ax && ax.description}"`);
+    await press(page, '#biz-form button[type=submit]'); await settle(page, 300);
+    const after = await marks();
+    if (after['biz-form'] || !after['settings-form'] || !after['tpl-form'] || (await settingsDoc(page)).businessName !== 'Typed, not saved (test)') bad.push(`after saving the business details: ${JSON.stringify(after)}`);
+    check('B-10 text typed in Settings and not saved is still there after leaving and coming back, and each form with changes says “Not saved”', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-11 a reminder message with an unknown word in braces is not saved; a missing {amount} or {due} only warns; both are tied to the box; each message has a preview with made-up values', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    await go(page, 'more');
+    const before = (await settingsDoc(page)).tplEnLate;
+    await page.fill('#s-enlate', 'Hello {name}, please pay {amont} by {due}. (test)');
+    await press(page, '#tpl-form button[type=submit]'); await settle(page, 300);
+    const blocked = await page.evaluate(() => ({ focus: document.activeElement.id, error: [...document.querySelectorAll('#tpl-form .field-error')].map(x => x.textContent).join(' ') }));
+    const ax1 = await axOf(page, '#s-enlate');
+    if ((await settingsDoc(page)).tplEnLate !== before || !/\{amont\}/.test(blocked.error) || blocked.focus !== 's-enlate' || !/Unknown word/.test(ax1.description)) bad.push(`unknown word: ${JSON.stringify({ blocked, heard: ax1.description, saved: (await settingsDoc(page)).tplEnLate })}`);
+    await page.fill('#s-enlate', 'Hello {name}, please pay {amount} soon. (test)');
+    await press(page, '#tpl-form button[type=submit]'); await settle(page, 300);
+    const warn = await page.evaluate(() => [...document.querySelectorAll('#tpl-form p, #tpl-form div')].filter(x => !x.children.length && x.getClientRects().length && /\{due\}/.test(x.textContent) && /no \{due\}/.test(x.textContent)).map(x => x.textContent).join(' '));
+    const ax2 = await axOf(page, '#s-enlate');
+    if ((await settingsDoc(page)).tplEnLate !== 'Hello {name}, please pay {amount} soon. (test)' || !warn || !/no \{due\}/.test(ax2.description)) bad.push(`missing {due}: ${JSON.stringify({ warn, heard: ax2.description, saved: (await settingsDoc(page)).tplEnLate })}`);
+    const prev = await page.evaluate(() => ['s-kmlate', 's-kmdue', 's-enlate', 's-endue'].map(id => { const f = document.getElementById(id).closest('.field'); let n = f.nextElementSibling; return n && /preview/i.test(n.textContent) ? n.textContent : ''; }));
+    if (prev.some(x => !/Sample Borrower \(example\)/.test(x) || !/\$120/.test(x)) || !/Hello Sample Borrower \(example\), please pay \$120 soon\./.test(prev[2])) bad.push(`previews: ${JSON.stringify(prev.map(x => x.slice(0, 60)))}`);
+    check('B-11 a reminder message with an unknown word in braces is not saved; a missing {amount} or {due} only warns; both are tied to the box; each message has a preview with made-up values', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-13 and A-22 the page is marked English, and every Khmer part of Settings, the Reminder dialog and the Receipt dialog is marked Khmer', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    const notKm = root => page.evaluate(root => {
+      const r = document.querySelector(root), out = [], KM = /[ក-៿]/;
+      const w = document.createTreeWalker(r, NodeFilter.SHOW_TEXT);
+      for (let n; (n = w.nextNode());) { if (!KM.test(n.data) || n.parentElement.closest('textarea')) continue; const l = n.parentElement.closest('[lang]'); if (!l || l.lang !== 'km') out.push(n.data.trim().slice(0, 12)); }
+      r.querySelectorAll('textarea, input').forEach(t => { if (KM.test(t.value) && t.lang !== 'km') out.push('box ' + t.id); });
+      return out;
+    }, root);
+    const lang = await page.evaluate(() => document.documentElement.lang);
+    if (lang !== 'en') bad.push(`page lang "${lang}"`);
+    await go(page, 'more');
+    (await notKm('#view')).forEach(x => bad.push(`Settings: "${x}"`));
+    await go(page, 'loan-lex4'); await page.click('.sec-head [data-act=remind][data-loan=lex4]'); await settle(page);
+    (await notKm('#sheet')).forEach(x => bad.push(`Reminder: "${x}"`));
+    await page.click('#sheet input[name=lang][value=en]'); await settle(page, 80);
+    const enLang = await page.evaluate(() => document.getElementById('m-text').lang);
+    if (enLang !== 'en') bad.push(`Reminder in English: box lang "${enLang}"`);
+    await closeSheet(page);
+    await go(page, 'payments'); await page.click('.row:first-child summary'); await page.click('.row:first-child [data-act=receipt]'); await settle(page);
+    (await notKm('#sheet')).forEach(x => bad.push(`Receipt: "${x}"`));
+    check('B-13 and A-22 the page is marked English, and every Khmer part of Settings, the Reminder dialog and the Receipt dialog is marked Khmer', !bad.length, bad.slice(0, 6).join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-15 after Cancel on the partial-month question the form shows the rule in force again', async () => {
+    ({ ctx, page } = await open());
+    await go(page, 'more');
+    await page.check('#s-days'); await press(page, '#settings-form button[type=submit]');
+    const asked = await page.evaluate(() => document.querySelector('#ask').open);
+    if (asked) await press(page, '#ask-no');
+    await settle(page);
+    const r = await page.evaluate(() => ({ shown: (document.querySelector('#settings-form input[name=partialMonth]:checked') || {}).value, saved: (window.__store.get('settings/main') || {}).partialMonth || 'full' }));
+    check('B-15 after Cancel on the partial-month question the form shows the rule in force again', asked && r.shown === r.saved && r.saved === 'full', JSON.stringify({ asked, ...r }));
+    await ctx.close();
+  });
+
+  await attempt('B-16 the partial-month question names the old and the new rule, and is not asked when no loan changes', async () => {
+    const bad = [];
+    ({ ctx, page } = await open());
+    await go(page, 'more'); await page.check('#s-days'); await press(page, '#settings-form button[type=submit]');
+    const q = await page.evaluate(() => ({ open: document.querySelector('#ask').open, body: (document.querySelector('#ask-body') || {}).textContent || '' }));
+    if (!q.open || !/Full month/.test(q.body) || !/Pro rata by day/.test(q.body)) bad.push(`question: ${JSON.stringify(q)}`);
+    await ctx.close();
+    ({ ctx, page } = await open({}, {})); // an empty ledger: no loan changes
+    await go(page, 'more'); await page.check('#s-days'); await press(page, '#settings-form button[type=submit]'); await settle(page, 300);
+    const e = await page.evaluate(() => ({ asked: document.querySelector('#ask').open, saved: (window.__store.get('settings/main') || {}).partialMonth }));
+    if (e.asked || e.saved !== 'days') bad.push(`no loan changes: ${JSON.stringify(e)}`);
+    check('B-16 the partial-month question names the old and the new rule, and is not asked when no loan changes', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-31 each reminder message box shows the standard message in full at 390 and 1280 px', async () => {
+    const bad = [];
+    for (const width of [390, 1280]) {
+      ({ ctx, page } = await open({ viewport: { width, height: 900 } }));
+      await go(page, 'more'); await settle(page, 200);
+      const r = await page.evaluate(() => ['s-kmlate', 's-kmdue', 's-enlate', 's-endue'].map(id => { const t = document.getElementById(id); return { id, cut: t.scrollHeight - t.clientHeight }; }));
+      r.filter(x => x.cut > 1).forEach(x => bad.push(`${width}px ${x.id}: ${x.cut} px of the message hidden`));
+      await ctx.close();
+    }
+    check('B-31 each reminder message box shows the standard message in full at 390 and 1280 px', !bad.length, bad.join('; '));
   });
 
   await browser.close();
