@@ -544,6 +544,16 @@ input, select, textarea { min-height: 44px; }
   .chart .col-labels span { overflow: visible; justify-self: center; }
   .chart .col-labels span:nth-child(even) { grid-row: 2; }
 }
+
+/* ---- Audit 2, PR 5: Settings is safe to edit ---- */
+/* B-10: a form with changes not yet saved says so beside its Save button. */
+.unsaved { align-self: center; font-size: 13px; font-weight: 600; color: var(--warn); background: var(--warn-bg); padding: 6px 10px; border-radius: 999px; }
+/* B-11: a reminder message that leaves out {amount} or {due} gets a warning; each message shows a preview. */
+.field-warn { margin: 0; color: var(--warn); font-size: 13px; font-weight: 600; }
+.tpl-preview { margin: -4px 0 0; font-size: 13px; color: var(--ink); background: var(--sunk); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
+.tpl-preview b { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 2px; }
+/* B-31: each reminder message box is as tall as its text (see fitBoxes). */
+#tpl-form textarea { overflow-y: hidden; }
 </style>
 
 <header class="top">
@@ -710,6 +720,7 @@ const Engine = (() => {
 
 (() => {
   'use strict';
+  document.documentElement.lang = 'en'; // B-13: the page is English; Khmer parts carry lang="km"
   const DEFAULTS = { defaultRate: 0.02, partialMonth: 'full', businessName: '', businessPhone: '', reminderLang: 'km', tplKmLate: '', tplKmDue: '', tplEnLate: '', tplEnDue: '', lastExportAt: '' };
   // Reminder templates. {name} {loan} {amount} {due} {days} {lender} are filled in for each borrower.
   const TPL = {
@@ -1483,6 +1494,51 @@ const Engine = (() => {
       </section>`;
   }
 
+  // B-11: a reminder message box, its warning line (shown when {amount} or {due} is missing) and a preview with
+  // made-up values. Khmer boxes and previews are marked lang="km" (B-13).
+  const TPL_IDS = { tplKmLate: 's-kmlate', tplKmDue: 's-kmdue', tplEnLate: 's-enlate', tplEnDue: 's-endue' };
+  const TPL_WORDS = ['name', 'loan', 'amount', 'due', 'days', 'lender'];
+  const tplBox = (id, label, key) => {
+    const km = key.startsWith('tplKm') ? ' lang="km"' : '';
+    return field(id, label, `<textarea id="${id}" name="${key}" rows="3"${km}>${esc(tplText(key))}</textarea><p class="field-warn" id="${id}-warn" hidden></p>`, '', false, 's-tpl-note')
+      + `<div class="tpl-preview" id="${id}-prev"><b>Preview, with made-up values</b><span${km}></span></div>`;
+  };
+  const unknownWords = v => [...String(v).matchAll(/\{([^{}]*)\}/g)].map(m => m[1]).filter(k => !TPL_WORDS.includes(k));
+  // Check each message as it is typed: the warning, the preview, and the box's height (B-31).
+  function checkTemplates() {
+    const form = document.getElementById('tpl-form'); if (!form) return;
+    for (const [key, id] of Object.entries(TPL_IDS)) {
+      const box = form.querySelector('#' + id), warn = form.querySelector(`#${id}-warn`), prev = form.querySelector(`#${id}-prev span`);
+      if (!box) continue;
+      const v = box.value.trim() || TPL[key], km = key.startsWith('tplKm');
+      const missing = ['amount', 'due'].filter(k => !v.includes(`{${k}}`));
+      warn.textContent = missing.length === 2 ? 'This message has no {amount} or {due}: the borrower won’t see how much to pay or by when.'
+        : missing[0] === 'amount' ? 'This message has no {amount}: the borrower won’t see how much to pay.'
+        : missing[0] === 'due' ? 'This message has no {due}: the borrower won’t see by when.' : '';
+      warn.hidden = !missing.length;
+      const ids = (box.getAttribute('aria-describedby') || '').split(' ').filter(x => x && x !== warn.id);
+      if (missing.length) ids.push(warn.id);
+      box.setAttribute('aria-describedby', ids.join(' '));
+      const sample = { name: 'Sample Borrower (example)', loan: 'L-001', amount: '$120', due: km ? '01/11/2026' : '1 Nov 2026', days: '5', lender: S.settings.businessName || (km ? 'ម្ចាស់បំណុល' : 'your lender') };
+      prev.textContent = v.replace(/\{(name|loan|amount|due|days|lender)\}/g, (_, k) => sample[k]);
+    }
+    fitBoxes();
+  }
+  const fitBoxes = () => view.querySelectorAll('#tpl-form textarea').forEach(t => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + t.offsetHeight - t.clientHeight) + 'px'; });
+  // A box this tall can be focused with only its first line in view (the browser shows the text cursor, not the box):
+  // bring the whole box into view, clear of the header and the phone's tab bar (A-09).
+  document.addEventListener('focusin', e => { if (e.target.matches && e.target.matches('#tpl-form textarea')) e.target.scrollIntoView({ block: 'nearest' }); });
+  // B-10: a form on the Settings screen with changes not yet saved says "Not saved" beside its Save button.
+  function markUnsaved() {
+    for (const id of ['settings-form', 'biz-form', 'tpl-form']) {
+      const f = document.getElementById(id), mark = document.getElementById(id + '-unsaved'); if (!f || !mark) continue;
+      const dirty = [...f.elements].some(el => (el.type === 'radio' || el.type === 'checkbox') ? el.checked !== el.defaultChecked : 'defaultValue' in el && el.type !== 'submit' && el.value !== el.defaultValue);
+      mark.hidden = !dirty;
+      const btn = f.querySelector('[type="submit"]');
+      if (dirty) btn.setAttribute('aria-describedby', mark.id); else btn.removeAttribute('aria-describedby');
+    }
+  }
+
   function viewMore() {
     const st = S.settings;
     const r = Number(st.defaultRate) || 0.02;
@@ -1501,7 +1557,7 @@ const Engine = (() => {
         </fieldset>
         <p class="hint" id="s-partial-note">Changes apply to every loan, including settled loans.</p>
         <p class="form-error" role="alert"></p>
-        <div class="btns w"><button class="btn primary" type="submit">Save settings</button></div>
+        <div class="btns w"><span class="unsaved" id="settings-form-unsaved" hidden>Not saved</span><button class="btn primary" type="submit">Save settings</button></div>
       </form>
       <form class="card" id="biz-form" novalidate>
         <h2>Business details</h2>
@@ -1511,20 +1567,20 @@ const Engine = (() => {
           ${field('s-bizphone', 'Business phone', `<input id="s-bizphone" name="businessPhone" type="tel" autocomplete="off" value="${esc(st.businessPhone)}">`, '', false, 's-biz-note')}
         </div>
         <p class="form-error" role="alert"></p>
-        <div class="btns w"><button class="btn" type="submit">Save details</button></div>
+        <div class="btns w"><span class="unsaved" id="biz-form-unsaved" hidden>Not saved</span><button class="btn" type="submit">Save details</button></div>
       </form>
       <form class="card" id="tpl-form" novalidate>
         <h2>Reminder messages</h2>
         <p class="lede" id="s-tpl-note">Words in braces are filled in for each borrower: {name}, {loan}, {amount}, {due}, {days} (days late) and {lender}. Clear a box to go back to the standard wording.</p>
         <fieldset><legend>Language to start with</legend>
-          <div class="seg"><label><input type="radio" name="reminderLang" value="km" ${st.reminderLang !== 'en' ? 'checked' : ''}>ខ្មែរ Khmer</label><label><input type="radio" name="reminderLang" value="en" ${st.reminderLang === 'en' ? 'checked' : ''}>English</label></div>
+          <div class="seg"><label><input type="radio" name="reminderLang" value="km" ${st.reminderLang !== 'en' ? 'checked' : ''}><span lang="km">ខ្មែរ</span> Khmer</label><label><input type="radio" name="reminderLang" value="en" ${st.reminderLang === 'en' ? 'checked' : ''}>English</label></div>
         </fieldset>
-        ${field('s-kmlate', 'Khmer, interest overdue', `<textarea id="s-kmlate" name="tplKmLate" rows="3">${esc(tplText('tplKmLate'))}</textarea>`, '', false, 's-tpl-note')}
-        ${field('s-kmdue', 'Khmer, interest coming due', `<textarea id="s-kmdue" name="tplKmDue" rows="3">${esc(tplText('tplKmDue'))}</textarea>`, '', false, 's-tpl-note')}
-        ${field('s-enlate', 'English, interest overdue', `<textarea id="s-enlate" name="tplEnLate" rows="3">${esc(tplText('tplEnLate'))}</textarea>`, '', false, 's-tpl-note')}
-        ${field('s-endue', 'English, interest coming due', `<textarea id="s-endue" name="tplEnDue" rows="3">${esc(tplText('tplEnDue'))}</textarea>`, '', false, 's-tpl-note')}
+        ${tplBox('s-kmlate', 'Khmer, interest overdue', 'tplKmLate')}
+        ${tplBox('s-kmdue', 'Khmer, interest coming due', 'tplKmDue')}
+        ${tplBox('s-enlate', 'English, interest overdue', 'tplEnLate')}
+        ${tplBox('s-endue', 'English, interest coming due', 'tplEnDue')}
         <p class="form-error" role="alert"></p>
-        <div class="btns w"><button class="btn" type="submit">Save messages</button></div>
+        <div class="btns w"><span class="unsaved" id="tpl-form-unsaved" hidden>Not saved</span><button class="btn" type="submit">Save messages</button></div>
       </form>
       <section class="card">
         <h2>How interest is calculated</h2>
@@ -1640,6 +1696,7 @@ const Engine = (() => {
     if (!/<h1[\s>]/.test(html)) html = `<h1 class="sr-only">${esc(name)}</h1>` + html;
     view.innerHTML = html;
     restoreForms();
+    checkTemplates(); markUnsaved();
     applyWorking();
     scrollBoxes();
     screenHeading().tabIndex = -1;
@@ -2205,8 +2262,8 @@ const Engine = (() => {
     if (!reminderText(l, lang0)) { toast('Nothing is due on this loan.'); return; }
     openSheet(sheetShell('Send reminder', `
       <div class="infobox"><span><b>${esc(b.name || 'Unknown borrower')}</b> · ${loanNo(l)}</span><span>${[b.phone && 'Phone ' + telLink(b.phone), b.phone2 && telLink(b.phone2)].filter(Boolean).join(' · ') || 'No phone number saved'}</span></div>
-      <div class="seg" role="radiogroup" aria-label="Message language"><label><input type="radio" name="lang" value="km" ${lang0 === 'km' ? 'checked' : ''}>ខ្មែរ Khmer</label><label><input type="radio" name="lang" value="en" ${lang0 === 'en' ? 'checked' : ''}>English</label></div>
-      ${field('m-text', 'Message', `<textarea id="m-text" class="msg-box" name="text" rows="6">${esc(reminderText(l, lang0))}</textarea>`, 'You can change the words before sending.')}
+      <div class="seg" role="radiogroup" aria-label="Message language"><label><input type="radio" name="lang" value="km" ${lang0 === 'km' ? 'checked' : ''}><span lang="km">ខ្មែរ</span> Khmer</label><label><input type="radio" name="lang" value="en" ${lang0 === 'en' ? 'checked' : ''}>English</label></div>
+      ${field('m-text', 'Message', `<textarea id="m-text" class="msg-box" name="text" rows="6" lang="${lang0}">${esc(reminderText(l, lang0))}</textarea>`, 'You can change the words before sending.')}
       <div class="send-btns">
         <button class="btn primary" type="button" id="m-copy">${ico('copy')}Copy message</button>
         <a class="btn" id="m-tg" href="#" target="_blank" rel="noopener">${ico('send')}Share to Telegram</a>
@@ -2232,7 +2289,7 @@ const Engine = (() => {
           const sms = form.querySelector('#m-sms'); if (sms) sms.href = `sms:${num}?body=${encodeURIComponent(t)}`;
         };
         area.addEventListener('input', links);
-        form.querySelectorAll('input[name="lang"]').forEach(r => { r.addEventListener('input', stop); r.addEventListener('change', () => { area.value = reminderText(l, r.value); links(); }); });
+        form.querySelectorAll('input[name="lang"]').forEach(r => { r.addEventListener('input', stop); r.addEventListener('change', () => { area.value = reminderText(l, r.value); area.lang = r.value; links(); }); });
         form.querySelector('#m-copy').addEventListener('click', async () => {
           const ok = await copyText(area.value, area);
           toast(ok ? 'Message copied. Paste it into Telegram or Messages.' : 'Couldn’t copy. Select the text and copy it yourself.');
@@ -2326,8 +2383,8 @@ const Engine = (() => {
     const biz = [S.settings.businessName, S.settings.businessPhone].filter(Boolean).map(esc).join(' · ');
     openSheet(sheetShell(`Receipt ${R.no}`, `
       <div class="receipt" id="rc-card">
-        <div class="receipt-head"><b>${RL.title[0]} · ${RL.title[1]}</b><span class="mono">${R.no}</span>${biz ? `<span style="flex-basis:100%;color:var(--muted)">${biz}</span>` : ''}</div>
-        <dl>${receiptLines(R).map(([lb, v, sub, strong]) => `<div class="${strong ? 'total' : ''}"><dt>${lb[0]}<small>${lb[1]}</small></dt><dd>${esc(v)}${sub ? `<small>${esc(sub)}</small>` : ''}</dd></div>`).join('')}</dl>
+        <div class="receipt-head"><b>${RL.title[0]} · <span lang="km">${RL.title[1]}</span></b><span class="mono">${R.no}</span>${biz ? `<span style="flex-basis:100%;color:var(--muted)">${biz}</span>` : ''}</div>
+        <dl>${receiptLines(R).map(([lb, v, sub, strong]) => `<div class="${strong ? 'total' : ''}"><dt>${lb[0]}<small lang="km">${lb[1]}</small></dt><dd>${esc(v)}${sub ? `<small>${esc(sub)}</small>` : ''}</dd></div>`).join('')}</dl>
       </div>
       ${S.settings.businessName ? '' : '<p class="hint">Add your business name in Settings to show it at the top of receipts.</p>'}
       <div class="send-btns">
@@ -2628,11 +2685,14 @@ const Engine = (() => {
   });
   document.addEventListener('input', e => {
     rememberDraft(e.target);
+    if (e.target.form && e.target.form.id === 'tpl-form') checkTemplates();
+    markUnsaved();
     const k = { 'loan-q': 'loanQ', 'title-q': 'titleQ', 'borrower-q': 'borrowerQ', 'pay-q': 'payQ' }[e.target.id];
     if (k) { S.ui[k] = e.target.value; render(); }
   });
   document.addEventListener('change', e => {
     rememberDraft(e.target);
+    markUnsaved();
     if (e.target.id === 'pay-month') { S.ui.payMonth = e.target.value; render(); }
     if (e.target.matches && e.target.matches('input[data-photo]')) { const files = [...e.target.files]; e.target.value = ''; uploadPhotos(e.target.dataset.photo, files); }
   });
@@ -2652,11 +2712,28 @@ const Engine = (() => {
       const was = ['full', 'days', 'none'].includes(S.settings.partialMonth) ? S.settings.partialMonth : 'full';
       if (changes.partialMonth !== was) {
         const n = ruleChange(was, changes.partialMonth);
-        if (!await ask({ title: 'Change the partial-month rule?', body: `This changes the interest on ${plural(n.open, 'active loan')} and ${plural(n.closed, 'settled loan')}. Past months are worked out again with the new rule.`, ok: 'Save rule', danger: false })) return;
+        // B-16: the question names both rules, and is not asked when no loan changes.
+        const RULE = { full: 'Full month', days: 'Pro rata by day', none: 'No charge' };
+        if (n.open + n.closed && !await ask({ title: 'Change the partial-month rule?', body: `From “${RULE[was]}” to “${RULE[changes.partialMonth]}”. This changes the interest on ${plural(n.open, 'active loan')} and ${plural(n.closed, 'settled loan')}. Past months are worked out again with the new rule.`, ok: 'Save rule', danger: false })) {
+          // B-15: Cancel puts the form back to the rule in force.
+          const f = document.getElementById('settings-form'), cur = f && f.querySelector(`input[name="partialMonth"][value="${was}"]`);
+          if (cur) cur.checked = true;
+          if (S.ui.drafts['settings-form']) delete S.ui.drafts['settings-form'].partialMonth;
+          markUnsaved();
+          return;
+        }
       }
     } else if (form.id === 'biz-form') {
       changes = { businessName: fv(form, 'businessName'), businessPhone: fv(form, 'businessPhone') };
     } else {
+      // B-11: a word in braces that isn't one of the six is not filled in: it would reach the borrower as typed. Don't save.
+      const bad = Object.values(TPL_IDS).map(id => form.querySelector('#' + id)).filter(t => unknownWords(t.value).length);
+      if (bad.length) {
+        const say = t => { const w = [...new Set(unknownWords(t.value))].map(k => `{${k}}`); return `${w.length > 1 ? 'Unknown words' : 'Unknown word'} in braces: ${w.join(', ')}. Use only {name}, {loan}, {amount}, {due}, {days} and {lender}.`; };
+        bad.forEach((t, i) => markField(t, say(t), i === 0));
+        S.ui.formErrors[form.id] = { field: bad[0].id, text: say(bad[0]) };
+        return;
+      }
       changes = { reminderLang: fv(form, 'reminderLang') === 'en' ? 'en' : 'km' };
       // Standard wording is stored as blank, so later improvements to it still reach this ledger.
       for (const k of Object.keys(TPL)) { const v = fv(form, k); changes[k] = v === TPL[k] ? '' : v; }
@@ -2664,7 +2741,12 @@ const Engine = (() => {
     const btn = form.querySelector('[type="submit"]'), busy = `#${form.id} [type="submit"]`;
     const memo = focusMemo(btn);
     startWorking(busy, 'Saving…');
-    try { await saveSettings(changes); delete S.ui.drafts[form.id]; toast(form.id === 'tpl-form' ? 'Messages saved' : form.id === 'biz-form' ? 'Details saved' : 'Settings saved'); }
+    try {
+      await saveSettings(changes); delete S.ui.drafts[form.id];
+      const now = document.getElementById(form.id) || form; // what is on screen is what is saved now: no "Not saved" mark
+      [...now.elements].forEach(el => { if (el.type === 'radio' || el.type === 'checkbox') el.defaultChecked = el.checked; else if ('defaultValue' in el && el.type !== 'submit') el.defaultValue = el.value; });
+      markUnsaved();
+      toast(form.id === 'tpl-form' ? 'Messages saved' : form.id === 'biz-form' ? 'Details saved' : 'Settings saved'); }
     catch (ex) {
       console.error(ex);
       S.ui.formErrors[form.id] = { text: errText(ex), reload: lostAccess(ex) };
@@ -2679,7 +2761,7 @@ const Engine = (() => {
     if (img && img.tagName === 'IMG' && img.closest('.thumb')) img.closest('.thumb').classList.add('broken');
   }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('details.menu-wrap[open]').forEach(m => { m.open = false; m.querySelector('summary').focus(); }); });
-  window.addEventListener('hashchange', () => { S.ui.drafts = {}; S.ui.formErrors = {}; document.querySelectorAll('details.menu-wrap[open]').forEach(m => { m.open = false; }); render(); window.scrollTo(0, 0); screenHeading().focus({ preventScroll: true }); });
+  window.addEventListener('hashchange', () => { S.ui.formErrors = {}; /* drafts stay: text typed in Settings and not saved is there on coming back (B-10) */ document.querySelectorAll('details.menu-wrap[open]').forEach(m => { m.open = false; }); render(); window.scrollTo(0, 0); screenHeading().focus({ preventScroll: true }); });
   // Scroll padding as tall as the sticky header, and on phones as tall as the tab bar at the bottom,
   // so neither covers the focused element (see html in the styles).
   const header = $('.top'), tabBar = $('.tabs');
@@ -2722,8 +2804,8 @@ const Engine = (() => {
     if (m) setTimeout(() => { if (!m.contains(document.activeElement)) m.open = false; }, 0); // also when focus leaves the page
   });
   if (window.ResizeObserver) { const ro = new ResizeObserver(barHeights); ro.observe(header); ro.observe(tabBar); }
-  window.addEventListener('resize', () => { barHeights(); scrollBoxes(); });
-  if (document.fonts) document.fonts.ready.then(scrollBoxes);
+  window.addEventListener('resize', () => { barHeights(); scrollBoxes(); fitBoxes(); });
+  if (document.fonts) document.fonts.ready.then(() => { scrollBoxes(); fitBoxes(); });
 
   // ---------- start ----------
   function onDbError(e) {
