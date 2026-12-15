@@ -633,7 +633,7 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
   await attempt('v1.1 Reports: 12 months of interest due and collected, chart and table', async () => {
     await go(page, 'reports');
     const r = await page.evaluate(() => ({ bars: document.querySelectorAll('.cols .col').length, rows: document.querySelectorAll('.report-table tbody tr').length, foot: document.querySelector('.report-table tfoot tr').firstElementChild.textContent, oct: document.querySelector('.report-table tbody tr').innerText.replace(/\s+/g, ' ').trim(), kpis: [...document.querySelectorAll('.kpi .kpi-label')].map(x => x.textContent).join(', ') }));
-    check('v1.1 Reports: 12 months of interest due and collected, chart and table', r.bars === 12 && r.rows === 12 && r.foot === '12 months' && r.oct === 'October 2026 $390 $190 — — $18,000 1.06%' && r.kpis === 'Interest earned, 12 months, Interest earned, 2026, Collection rate, Average monthly yield', JSON.stringify(r));
+    check('v1.1 Reports: 12 months of interest due and collected, chart and table', r.bars === 12 && r.rows === 12 && r.foot === '12 months' && r.oct === 'October 2026 $390.00 $190.00 — — $18,000.00 1.06%' && r.kpis === 'Interest earned, 12 months, Interest earned, 2026, Collection rate, Average monthly yield', JSON.stringify(r));
   });
   await attempt('v1.1 Payments: search by borrower', async () => {
     await go(page, 'payments');
@@ -1656,7 +1656,9 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
       const grid = await page.evaluate(() => [...document.querySelectorAll('.chart .gl span, .chart .grid span')].filter(x => x.getClientRects().length).map(x => x.textContent.trim()));
       if (grid.length < 2 || grid.length > 3 || !grid.every(x => /^\$[\d,]+$/.test(x))) bad.push(`grid lines: ${JSON.stringify(grid)}`);
       // The table's own values for each month, to compare with what the chart says.
-      const want = Object.fromEntries((await tableNumbers(page)).slice(0, 12).map(r => [r[0], `${r[0]}: interest due ${r[1]}, collected ${r[2]}`]));
+      // The table always shows cents ($390.00); the chart keeps the app's money style ($390): the amounts must match.
+      const asChart = v => v.replace(/\.00$/, '');
+      const want = Object.fromEntries((await tableNumbers(page)).slice(0, 12).map(r => [r[0], `${r[0]}: interest due ${asChart(r[1])}, collected ${asChart(r[2])}`]));
       const ax = await axAll(page, '.chart .col');
       const said = ax.map(x => x.name);
       if (said.length !== 12 || !said.every(x => Object.values(want).includes(x))) bad.push(`screen readers hear: ${JSON.stringify(said.slice(0, 3))}`);
@@ -2199,6 +2201,244 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
       await ctx.close();
     }
     check('Leftover: on a very short screen (a window at 400 %) the header scrolls away with the page; phones and computers keep it in place', !bad.length, bad.join('; '));
+  });
+
+  // 16. Numbers and money (rows 1 to 4). Made-up records are marked "(test)".
+  const AT = '2026-10-27T00:00:00.000Z';
+  const fmtMoney = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n).replace('$', '').replace(/\.00$/, ''); // the app's money style without "$"
+  const madeUp = p => p.evaluate(async at => {
+    const db = await window.claude.use('db');
+    await db.doc('loans/ltest').set({ number: 9, borrowerId: 'bexmalis', startDate: '2026-06-01', principal: 12345.67, rate: 0.0275, termMonths: 12, notes: 'Made-up loan (test)', createdAt: at, updatedAt: at });
+    await db.doc('payments/ptest').set({ loanId: 'ltest', date: '2026-08-01', interest: 240.5, principal: 1000, method: 'Cash', notes: 'Made-up payment (test)', createdAt: at, updatedAt: at });
+  }, AT);
+  const storeDoc = (p, path) => p.evaluate(path => window.__store.get(path), path);
+  const valueOf = (p, sel) => p.inputValue(sel);
+  const askOpen = p => p.evaluate(() => document.querySelector('#ask').open);
+  const leave = async (p, sel, typed) => { await p.click(sel); await p.keyboard.press('Control+A'); await p.keyboard.press('Delete'); if (typed) await p.keyboard.type(typed); const mid = await p.inputValue(sel); await p.keyboard.press('Tab'); await settle(p, 60); return { mid, after: await p.inputValue(sel) }; };
+
+  await attempt('Numbers row 1: typed numbers are read as decided, in the forms and their previews; Khmer digits count; any other comma is refused', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    await go(page, 'loan-lex4'); await page.click('.head-actions [data-act=pay]'); await settle(page);
+    const cases = [['2,50', '$2.50'], ['150,75', '$150.75'], ['2,5', '$2.50'], ['1,500', '$1,500'], ['1,500.50', '$1,500.50'], ['1,234,567', '$1,234,567'], ['0,125', null], ['1,50,000', null], ['1.500,50', null], ['1,500,50', null],
+      ['១២៥០', '$1,250'], ['១,២៥០.៥០', '$1,250.50'], ['1500.', '$1,500'], ['1500,', '$1,500'], ['$1,500', '$1,500'], [' 1 500 ', '$1,500'], ['1500', '$1,500'], ['.5', '$0.50']];
+    for (const [typed, want] of cases) {
+      await page.fill('#p-prin', ''); await page.fill('#p-int', typed);
+      const t = await page.textContent('#p-sum');
+      const got = /must be numbers/.test(t) ? null : (t.match(/Total amount: (\$[\d,]+(?:\.\d+)?)/) || [])[1] || '?';
+      if (got !== want) bad.push(`payment preview "${typed}" → ${got} (want ${want})`);
+    }
+    await closeSheet(page);
+    await go(page, 'loans'); await page.click('.page-head [data-act=new-loan]'); await settle(page);
+    for (const [amount, rate, term, want] of [['1,000', '2,5', '១២', /Monthly interest: \$25 on the full principal\..*matures 1 Nov 2027/], ['1,000', '0,125', '', /^Enter the date, principal and rate/], ['២,៥០០', '២', '', /Monthly interest: \$50 on/]]) {
+      await page.fill('#l-start', '2026-11-01'); await page.fill('#l-amount', amount); await page.fill('#l-rate', rate); await page.fill('#l-term', term);
+      const t = (await page.textContent('#l-preview')).replace(/\s+/g, ' ').trim();
+      if (!want.test(t)) bad.push(`loan preview ${amount} at ${rate}% for ${term || 'no'} months: "${t}"`);
+    }
+    check('Numbers row 1: typed numbers are read as decided, in the forms and their previews; Khmer digits count; any other comma is refused', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('Numbers row 1: a made-up payment typed “2,50” and a made-up loan at “2,5” % are stored as 2.5 and 0.025; a refused number saves nothing', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    await go(page, 'loan-lex4'); await page.click('.head-actions [data-act=pay]'); await settle(page);
+    await page.fill('#p-prin', ''); await page.fill('#p-int', '2,50'); await page.fill('#p-notes', 'Decimal comma (test)'); await page.uncheck('#p-receipt'); await page.click('#sheet button[type=submit]'); await settle(page, 500);
+    const pay = await page.evaluate(() => [...window.__store.values()].filter(v => v.notes === 'Decimal comma (test)').map(v => [v.interest, v.principal]));
+    if (JSON.stringify(pay) !== '[[2.5,0]]') bad.push(`payment stored ${JSON.stringify(pay)}`);
+    await go(page, 'loans'); await page.click('.page-head [data-act=new-loan]'); await settle(page);
+    await page.selectOption('#l-borrower', 'bexmalis'); await page.fill('#l-amount', '1,000'); await page.fill('#l-rate', '2,5'); await page.fill('#l-term', '១២'); await page.fill('#l-notes', 'Decimal comma rate (test)'); await page.uncheck('#l-hastitle');
+    await page.click('#sheet button[type=submit]'); await settle(page, 500);
+    const loanErr = await page.evaluate(() => { const d = document.querySelector('#sheet'); const e = d.open && d.querySelector('.field-error:not(:empty), .form-error:not(:empty)'); return e ? e.textContent.trim() : ''; });
+    await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close())); await settle(page, 80); // a form that refused stays open
+    const loan = await page.evaluate(() => [...window.__store.values()].filter(v => v.notes === 'Decimal comma rate (test)').map(v => [v.principal, v.rate, v.termMonths]));
+    if (loanErr) bad.push(`the loan was refused: "${loanErr}"`);
+    if (JSON.stringify(loan) !== '[[1000,0.025,12]]') bad.push(`loan stored ${JSON.stringify(loan)}`);
+    // Refused: the form shows its usual error and nothing is written.
+    const writes = () => page.evaluate(() => window.__writes.length);
+    for (const [what, h, opener, fill, field] of [
+      ['payment “1,500,50”', 'loan-lex4', '.head-actions [data-act=pay]', async () => { await page.fill('#p-prin', ''); await page.fill('#p-int', '1,500,50'); }, '#p-int'],
+      ['loan rate “0,125”', 'loans', '.page-head [data-act=new-loan]', async () => { await page.selectOption('#l-borrower', 'bexmalis'); await page.fill('#l-amount', '1000'); await page.fill('#l-rate', '0,125'); await page.uncheck('#l-hastitle'); }, '#l-rate'],
+      ['collateral value “1.500,50”', 'loan-lex4', '.sec-head [data-act=add-title]', async () => { await page.fill('#t-no', 'EX-TEST-1 (test)'); await page.fill('#t-value', '1.500,50'); }, '#t-value']]) {
+      await go(page, h); await page.click(opener); await settle(page); await fill();
+      const n0 = await writes(); await page.click('#sheet button[type=submit]'); await settle(page, 300);
+      const r = await page.evaluate(sel => { const f = document.querySelector('#sheet').open && document.querySelector(sel); return { open: document.querySelector('#sheet').open, invalid: f ? f.getAttribute('aria-invalid') : 'form closed' }; }, field);
+      if (!r.open || r.invalid !== 'true' || (await writes()) !== n0) bad.push(`${what}: ${JSON.stringify({ ...r, writes: (await writes()) - n0 })}`);
+      await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close())); await settle(page, 80); // the form, or a receipt if it saved
+    }
+    await go(page, 'more'); await page.fill('#s-rate', '1,50,000'); const n0 = await writes(); await page.click('#settings-form button[type=submit]'); await settle(page, 300);
+    const st = await page.evaluate(() => document.querySelector('#s-rate').getAttribute('aria-invalid'));
+    if (st !== 'true' || (await writes()) !== n0) bad.push(`Settings rate “1,50,000”: invalid=${st}, writes ${(await writes()) - n0}`);
+    check('Numbers row 1: a made-up payment typed “2,50” and a made-up loan at “2,5” % are stored as 2.5 and 0.025; a refused number saves nothing', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('Numbers row 2: money, rate, term and land area boxes are right-aligned in even-width digits, “$” at the left; phone, ID and title number boxes unchanged', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    const look = sels => page.evaluate(sels => sels.map(sel => { const i = document.querySelector(sel), cs = getComputedStyle(i), d = i.parentElement.querySelector(':scope > span'); return { sel, align: cs.textAlign, nums: cs.fontVariantNumeric, dollarLeft: d ? d.getBoundingClientRect().left - i.getBoundingClientRect().left < 20 : null }; }), sels);
+    const num = r => { if (r.align !== 'right' || !/tabular-nums/.test(r.nums) || r.dollarLeft === false) bad.push(JSON.stringify(r)); };
+    const plain = r => { if (r.align === 'right' || /tabular-nums/.test(r.nums)) bad.push('changed: ' + JSON.stringify(r)); };
+    await go(page, 'loans'); await page.click('.page-head [data-act=new-loan]'); await settle(page); await page.selectOption('#l-borrower', '__new');
+    (await look(['#l-amount', '#l-rate', '#l-term', '#lt-size', '#lt-value'])).forEach(num);
+    (await look(['#lb-phone', '#lb-phone2', '#lb-idn', '#lt-no'])).forEach(plain);
+    await closeSheet(page);
+    await go(page, 'loan-lex4'); await page.click('.head-actions [data-act=pay]'); await settle(page); (await look(['#p-int', '#p-prin'])).forEach(num); await closeSheet(page);
+    await page.click('.sec-head [data-act=add-fu]'); await settle(page); (await look(['#f-pamt'])).forEach(num); await closeSheet(page);
+    await go(page, 'more'); (await look(['#s-rate'])).forEach(num); (await look(['#s-bizphone'])).forEach(plain);
+    check('Numbers row 2: money, rate, term and land area boxes are right-aligned in even-width digits, “$” at the left; phone, ID and title number boxes unchanged', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('Numbers row 2: money boxes show thousands commas when a form opens, when a quick button fills them and when the person leaves, never while typing; rate and land area boxes get a decimal point', async () => {
+    ({ ctx, page } = await open());
+    await madeUp(page); await settle(page, 200);
+    const bad = [];
+    const want = (what, got, w) => { if (got !== w) bad.push(`${what}: "${got}" (want "${w}")`); };
+    await go(page, 'loan-ltest'); await menuPress(page, '[data-act=edit-loan][data-id=ltest]');
+    want('saved principal 12345.67', await valueOf(page, '#l-amount'), '12,345.67'); want('saved rate', await valueOf(page, '#l-rate'), '2.75');
+    await closeSheet(page);
+    await menuPress(page, '[data-act=edit-pay][data-id=ptest]');
+    want('saved interest 240.5', await valueOf(page, '#p-int'), '240.50'); want('saved principal 1000', await valueOf(page, '#p-prin'), '1,000');
+    await closeSheet(page);
+    await go(page, 'loan-lex4'); await page.click('.head-actions [data-act=pay]'); await settle(page);
+    await page.click('[data-fill=payoff]'); await settle(page, 60);
+    const q = await page.evaluate(() => document.querySelector('[data-fill=payoff]').textContent);
+    const prin = await valueOf(page, '#p-prin');
+    if (!/^\d{1,3}(,\d{3})+(\.\d{2})?$/.test(prin)) bad.push(`Full payoff (${q}) fills principal "${prin}"`);
+    await page.click('[data-fill=owed]').catch(() => {}); await settle(page, 60);
+    for (const [typed, w] of [['5000', '5,000'], ['1234.5', '1,234.50'], ['2,50', '2.50'], ['១២៥០', '1,250'], ['', ''], ['abc', 'abc'], ['1,50,000', '1,50,000']]) {
+      const r = await leave(page, '#p-int', typed);
+      if (r.mid !== typed) bad.push(`“${typed}” changed while typing: "${r.mid}"`);
+      want(`leaving “${typed}”`, r.after, w);
+    }
+    await closeSheet(page);
+    await go(page, 'loans'); await page.click('.page-head [data-act=new-loan]'); await settle(page);
+    want('leaving rate “2,5”', (await leave(page, '#l-rate', '2,5')).after, '2.5');
+    want('leaving rate “3”', (await leave(page, '#l-rate', '3')).after, '3');
+    want('leaving land area “96,5”', (await leave(page, '#lt-size', '96,5')).after, '96.5');
+    want('leaving land area “1,500”', (await leave(page, '#lt-size', '1,500')).after, '1,500');
+    want('leaving collateral value “25000”', (await leave(page, '#lt-value', '25000')).after, '25,000');
+    await closeSheet(page);
+    await go(page, 'more'); want('leaving Settings rate “2,5”', (await leave(page, '#s-rate', '2,5')).after, '2.5');
+    check('Numbers row 2: money boxes show thousands commas when a form opens, when a quick button fills them and when the person leaves, never while typing; rate and land area boxes get a decimal point', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('Numbers row 2: reformatting is not an edit: opening a form or going in and out of its boxes asks no “Discard changes?” and marks nothing “Not saved”; a real edit still does', async () => {
+    ({ ctx, page } = await open());
+    await madeUp(page); await settle(page, 200);
+    const bad = [];
+    const through = async sels => { for (const sel of sels) { await page.click(sel); await page.keyboard.press('Tab'); await settle(page, 40); } };
+    const cancelled = async what => { await page.click('#sheet .sheet-foot [data-close]'); await settle(page, 120); const r = { ask: await askOpen(page), open: await page.evaluate(() => document.querySelector('#sheet').open) }; if (r.ask || r.open) { bad.push(`${what}: ${JSON.stringify(r)}`); if (r.ask) await page.click('#ask-yes'); await settle(page, 80); } };
+    await go(page, 'loan-ltest'); await menuPress(page, '[data-act=edit-loan][data-id=ltest]');
+    const shown = await valueOf(page, '#l-amount'); if (shown !== '12,345.67') bad.push(`Edit loan shows "${shown}"`);
+    await through(['#l-amount', '#l-rate', '#l-term']); await cancelled('Edit loan, in and out of each box');
+    await menuPress(page, '[data-act=edit-pay][data-id=ptest]'); await through(['#p-int', '#p-prin']); await cancelled('Edit payment, in and out of each box');
+    await go(page, 'loan-lex4'); await page.click('.head-actions [data-act=pay]'); await settle(page); await through(['#p-int', '#p-prin']); await cancelled('Record payment, filled by a quick button');
+    await page.click('.sec-head [data-act=add-title]'); await settle(page); await through(['#t-size', '#t-value']); await cancelled('Add collateral, empty boxes');
+    await go(page, 'more'); await through(['#s-rate']);
+    if (await page.evaluate(() => !document.querySelector('#settings-form-unsaved').hidden)) bad.push('Settings: “Not saved” after going in and out of the rate box');
+    // A real edit still counts.
+    await go(page, 'loan-ltest'); await menuPress(page, '[data-act=edit-loan][data-id=ltest]'); await page.click('#l-amount'); await page.keyboard.press('End'); await page.keyboard.type('1'); await page.keyboard.press('Tab');
+    await page.click('#sheet .sheet-foot [data-close]'); await settle(page, 120);
+    if (!(await askOpen(page))) bad.push('a real edit in Edit loan did not ask “Discard changes?”'); else { await page.click('#ask-yes'); await settle(page, 80); }
+    await go(page, 'more'); await leave(page, '#s-rate', '2,5');
+    if (await page.evaluate(() => document.querySelector('#settings-form-unsaved').hidden)) bad.push('Settings: a real edit of the rate is not marked “Not saved”');
+    check('Numbers row 2: reformatting is not an edit: opening a form or going in and out of its boxes asks no “Discard changes?” and marks nothing “Not saved”; a real edit still does', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('Numbers row 2: a saved loan and saved payments, opened and saved without changes, keep their amounts and rate; Enter in a box saves the number typed', async () => {
+    ({ ctx, page } = await open());
+    await madeUp(page); await settle(page, 200);
+    const bad = [];
+    const pick = (d, keys) => JSON.stringify(keys.map(k => d[k]));
+    const L = ['principal', 'rate', 'termMonths', 'startDate'], P = ['interest', 'principal', 'date', 'loanId'];
+    const shown = [];
+    for (const [h, id] of [['loan-ltest', 'ltest'], ['loan-lex4', 'lex4']]) {
+      const before = pick(await storeDoc(page, 'loans/' + id), L);
+      await go(page, h); await menuPress(page, `[data-act=edit-loan][data-id=${id}]`); shown.push(await valueOf(page, '#l-amount')); await page.click('#sheet button[type=submit]'); await settle(page, 400);
+      const after = pick(await storeDoc(page, 'loans/' + id), L);
+      if (before !== after) bad.push(`loan ${id}: ${before} → ${after}`);
+    }
+    for (const [h, id] of [['loan-ltest', 'ptest'], ['loan-lex4', 'pex24']]) {
+      const before = pick(await storeDoc(page, 'payments/' + id), P);
+      await go(page, h); await menuPress(page, `[data-act=edit-pay][data-id=${id}]`); shown.push(await valueOf(page, '#p-int'), await valueOf(page, '#p-prin')); await page.click('#sheet button[type=submit]'); await settle(page, 400);
+      const after = pick(await storeDoc(page, 'payments/' + id), P);
+      if (before !== after) bad.push(`payment ${id}: ${before} → ${after}`);
+    }
+    if (shown.join(' | ') !== '12,345.67 | 12,000 | 240.50 | 1,000 | 240 | 2,000') bad.push(`boxes showed ${shown.join(' | ')}`);
+    // Enter inside a box, without leaving it first.
+    await go(page, 'loan-lex4'); await page.click('.head-actions [data-act=pay]'); await settle(page);
+    await page.fill('#p-prin', ''); await page.fill('#p-notes', 'Enter in the box (test)'); await page.uncheck('#p-receipt');
+    await page.click('#p-int'); await page.keyboard.press('Control+A'); await page.keyboard.type('2,50'); await page.keyboard.press('Enter'); await settle(page, 500);
+    const pay = await page.evaluate(() => [...window.__store.values()].filter(v => v.notes === 'Enter in the box (test)').map(v => v.interest));
+    if (JSON.stringify(pay) !== '[2.5]') bad.push(`Enter in Interest amount stored ${JSON.stringify(pay)}`);
+    await go(page, 'loan-ltest'); await menuPress(page, '[data-act=edit-loan][data-id=ltest]');
+    await page.click('#l-rate'); await page.keyboard.press('Control+A'); await page.keyboard.type('3,5'); await page.keyboard.press('Enter'); await settle(page, 500);
+    const rate = (await storeDoc(page, 'loans/ltest')).rate; if (rate !== 0.035) bad.push(`Enter in the loan's rate stored ${rate}`);
+    await go(page, 'more'); await page.click('#s-rate'); await page.keyboard.press('Control+A'); await page.keyboard.type('2,5'); await page.keyboard.press('Enter'); await settle(page, 500);
+    const dr = (await storeDoc(page, 'settings/main') || {}).defaultRate; if (dr !== 0.025) bad.push(`Enter in Settings' rate stored ${dr}`);
+    check('Numbers row 2: a saved loan and saved payments, opened and saved without changes, keep their amounts and rate; Enter in a box saves the number typed', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  // Row 3: the workbook is stored uncompressed, so its sheets can be read from the saved file as text.
+  const sheetsOf = p => p.evaluate(async () => { const t = await window.__savedBlob.text(); return [...t.matchAll(/<worksheet[\s\S]*?<\/worksheet>/g)].map(m => [...m[0].matchAll(/<row r="\d+">([\s\S]*?)<\/row>/g)].map(r => { const out = []; for (const c of r[1].matchAll(/<c r="([A-Z]+)\d+"[^>]*>([\s\S]*?)<\/c>/g)) { let i = 0; for (const ch of c[1]) i = i * 26 + ch.charCodeAt(0) - 64; out[i - 1] = (c[2].match(/<(?:v|t)[^>]*>([^<]*)</) || [])[1] || ''; } return out; })); });
+  const HEADS = [['Loan', 'Borrower', 'Phone', 'Disbursement date', 'Principal', 'Monthly rate', 'Maturity date', 'Principal repaid', 'Outstanding principal', 'Interest charged to date', 'Interest received', 'Interest overdue', 'Next interest date', 'Next interest amount', 'Status', 'Notes'], ['Date', 'Loan', 'Borrower', 'Interest', 'Principal', 'Total', 'Payment method', 'Reference / note', 'Receipt number'], ['Name', 'Phone', 'Alternate phone / Telegram', 'Address', 'National ID', 'Guarantor', 'Guarantor phone', 'Notes'], ['Title number', 'Loan', 'Borrower', 'Property type', 'Document type', 'Registered owner', 'Location', 'Land area (m2)', 'Estimated value', 'Date received', 'Storage location', 'Status', 'Return date', 'Returned to', 'Notes'], ['Date', 'Loan', 'Borrower', 'Type', 'Note', 'Promised date', 'Promised amount', 'Promise status'], ['Month', 'Interest due', 'Interest collected', 'Principal lent', 'Principal repaid', 'Outstanding at month end', 'Yield']];
+  await attempt('Numbers row 3: the Excel Payments sheet ends with a “Receipt number” column (R-0001), empty for a payment with none; other sheets and columns unchanged', async () => {
+    const bad = [];
+    for (const failing of [false, true]) {
+      const c = await newContext({ viewport: { width: 1280, height: 900 }, timezoneId: 'Asia/Phnom_Penh' });
+      await c.addInitScript({ path: path.join(__dirname, 'mock.js') });
+      await c.addInitScript(`window.__mockInit(${JSON.stringify(seed)});${failing ? ' window.__fail = { writes: 1000 };' : ''}`); // failing: no receipt number can be saved
+      const p = await c.newPage(); p.on('pageerror', e => errors.push('pageerror: ' + e.message));
+      await p.goto(url); await p.waitForFunction(() => !document.querySelector('#view').textContent.includes('Loading your records'), null, { timeout: 5000 }); await settle(p, 800);
+      await go(p, 'more'); await p.click('#view [data-act=export]'); await p.waitForFunction(() => window.__savedBlob, null, { timeout: 10000 }); await settle(p, 200);
+      const sheets = await sheetsOf(p);
+      const heads = sheets.map(s => s[0].join('|')), wantHeads = HEADS.map(h => h.join('|'));
+      if (heads.join('\n') !== wantHeads.join('\n')) bad.push(`headers: ${JSON.stringify(sheets.map(s => s[0]))}`);
+      const pays = sheets[1].slice(1);
+      const want = await p.evaluate(failing => [...window.__store.entries()].filter(([k]) => k.startsWith('payments/')).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([, v]) => v).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).map(v => (Number(v.receiptNo) ? 'R-' + String(v.receiptNo).padStart(4, '0') : '')), failing);
+      const got = pays.map(r => r[8] || '');
+      if (got.join() !== want.join() || (failing ? got.some(Boolean) : !got.every(x => /^R-\d{4}$/.test(x)))) bad.push(`${failing ? 'no numbers saved' : 'numbered'}: column ${JSON.stringify(got.slice(0, 5))}… want ${JSON.stringify(want.slice(0, 5))}…`);
+      await c.close();
+    }
+    check('Numbers row 3: the Excel Payments sheet ends with a “Receipt number” column (R-0001), empty for a payment with none; other sheets and columns unchanged', !bad.length, bad.join('; '));
+  });
+
+  await attempt('Numbers row 4: the Reports table and the interest schedule always show cents; dashes, percentages, cards, chart and lists unchanged; the cents widen nothing at 1280 px, and no figure is cut or wrapped at 320 and 390 px', async () => {
+    const bad = [];
+    const MONEY = /^\$[\d,]+\.\d{2}$/;
+    const figures = p => p.evaluate(() => [...document.querySelectorAll('.report-table td.num, table.sched td.c-bal, table.sched td.c-int')].map(c => { const t = [...c.childNodes].find(n => n.nodeType === 3); const r = document.createRange(); if (t) r.selectNodeContents(t); const tops = t ? new Set([...r.getClientRects()].map(x => Math.round(x.top))).size : 0; return { col: c.cellIndex, sched: !!c.closest('.sched'), text: t ? t.textContent.trim() : '', lines: tops, fits: c.scrollWidth <= c.clientWidth + 1 }; }));
+    for (const width of [1280, 390, 320]) {
+      ({ ctx, page } = await open({ viewport: { width, height: 900 } }));
+      for (const h of ['reports', 'loan-lex4', 'loan-lex2']) {
+        await go(page, h);
+        for (const f of await figures(page)) {
+          const ok = f.sched ? MONEY.test(f.text) : f.col === 6 ? /^[\d.]+%$|^—$/.test(f.text) : MONEY.test(f.text) || f.text === '—';
+          if (!ok) bad.push(`${width}px ${h}: "${f.text}"`);
+          if (width < 1000 && (f.lines !== 1 || !f.fits)) bad.push(`${width}px ${h}: "${f.text}" ${f.lines !== 1 ? 'wraps' : 'is cut'}`);
+        }
+      }
+      if (width === 1280) {
+        await go(page, 'reports');
+        // The same table with main's figures ($390 rather than $390.00): it must scroll sideways only if this one does.
+        const r = await page.evaluate(() => { const w = document.querySelector('.report-table').closest('.table-wrap'), now = w.scrollWidth > w.clientWidth + 1; w.querySelectorAll('td.num').forEach(c => { const t = [...c.childNodes].find(n => n.nodeType === 3); if (t) t.textContent = t.textContent.replace(/\.00$/, ''); }); return { now, main: w.scrollWidth > w.clientWidth + 1 }; });
+        if (r.now !== r.main) bad.push(`at 1280 px the table scrolls ${JSON.stringify(r)}`);
+        await go(page, 'home');
+        const other = await page.evaluate(() => [...document.querySelectorAll('.kpi-num, .amt')].map(x => x.textContent.trim()));
+        await go(page, 'reports');
+        const chart = await page.evaluate(() => [...document.querySelectorAll('.chart .col')].map(b => b.getAttribute('aria-label')).concat([...document.querySelectorAll('.kpi-num')].map(x => x.textContent.trim())));
+        await go(page, 'payments');
+        const list = await page.evaluate(() => [...document.querySelectorAll('.amt, .month-head span')].map(x => x.textContent.trim()));
+        const cents = other.concat(chart, list).filter(x => /\.00\b/.test(x));
+        if (cents.length) bad.push(`elsewhere now with .00: ${JSON.stringify(cents.slice(0, 4))}`);
+      }
+      await ctx.close();
+    }
+    check('Numbers row 4: the Reports table and the interest schedule always show cents; dashes, percentages, cards, chart and lists unchanged; the cents widen nothing at 1280 px, and no figure is cut or wrapped at 320 and 390 px', !bad.length, bad.slice(0, 8).join('; '));
   });
 
   await browser.close();

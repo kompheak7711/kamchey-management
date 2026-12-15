@@ -575,6 +575,9 @@ input, select, textarea { min-height: 44px; }
 /* On a very short screen (a window zoomed to 400 % is about 320 by 180) the header scrolls away with the page,
    so the page isn't squeezed between it and the tab bar. Phones and computers are taller and keep it in place. */
 @media (max-height: 300px) { .top { position: relative; top: auto; } }
+/* ---- Numbers and money ---- */
+/* Money, rate, term and land area boxes: figures at the right, in even-width digits. The "$" stays at the left. */
+input.num-in { text-align: right; font-variant-numeric: tabular-nums; }
 </style>
 
 <header class="top">
@@ -804,6 +807,7 @@ const Engine = (() => {
   // Whole dollars when there are no cents ($3,000), cents only when there are ($240.50).
   const money = n => { const v = Math.abs(n) < 0.005 ? 0 : n; return Math.abs(v - Math.round(v)) < 0.005 ? USD.format(Math.round(v)).replace(/\.00$/, '') : USD.format(v); };
   const moneyShort = money;
+  const money2 = n => USD.format(Math.abs(n) < 0.005 ? 0 : n); // table columns: always cents, so $3,000.00 and $240.50 line up
   const pct = r => `${(Math.round(r * 10000) / 100).toFixed(2)}%`;
   const pct0 = r => `${Math.round(r * 100)}%`;
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -815,7 +819,23 @@ const Engine = (() => {
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const loanNo = l => 'L-' + String(Number(l && l.number) || 0).padStart(3, '0');
-  const toNum = v => { const s = String(v ?? '').replace(/[$,\s]/g, ''); if (!/^-?\d*\.?\d+$/.test(s)) return NaN; return parseFloat(s); };
+  // A typed number. Khmer digits count as digits; "$", spaces and one dot or comma at the very end are ignored. A comma
+  // is read only where it can't be mistaken: one comma before the last 1 or 2 digits, with no dot, is a decimal point
+  // ("2,50" is 2.5); commas between groups of three are thousands ("1,500.50"). Any other comma makes it unreadable (NaN),
+  // so the form says so and saves nothing.
+  const kmDigits = v => String(v ?? '').replace(/[\u17E0-\u17E9]/g, d => String(d.charCodeAt(0) - 0x17E0));
+  const toNum = v => {
+    const s = kmDigits(v).replace(/[$\s]/g, '').replace(/[.,]$/, '');
+    if (!s.includes(',')) return /^-?\d*\.?\d+$/.test(s) ? parseFloat(s) : NaN;
+    if (/^-?\d+,\d{1,2}$/.test(s)) return parseFloat(s.replace(',', '.'));
+    if (/^-?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/.test(s)) return parseFloat(s.replace(/,/g, ''));
+    return NaN;
+  };
+  // An amount in a money box: the app's money style without the "$" (5000 shows "5,000", 240.5 shows "240.50").
+  const moneyText = n => money(Engine.round2(n)).replace(/^(-?)\$/, '$1');
+  const moneyVal = v => (v === '' || v == null ? '' : Number.isFinite(Number(v)) ? moneyText(Number(v)) : String(v));
+  // In a rate or land area box, a decimal comma becomes a dot ("2,5" shows "2.5"); anything else stays as typed.
+  const decPoint = v => (/^[^.,]*,\s*[\d\u17E0-\u17E9]{1,2}\s*$/.test(v) && Number.isFinite(toNum(v)) && toNum(v) === toNum(v.replace(',', '.')) ? v.replace(',', '.') : v);
   const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
   const cmp = (x, y) => { x = x || '9999'; y = y || '9999'; return x < y ? -1 : x > y ? 1 : 0; };
   const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''));
@@ -832,7 +852,7 @@ const Engine = (() => {
     const attrs = (req ? ' aria-required="true"' : '') + (described ? ` aria-describedby="${described}"` : ''); // not native required: it marks an empty list "invalid" before anyone types
     return `<div class="field"><label for="${id}">${label}${req ? '<span class="req" aria-hidden="true"> (required)</span>' : ''}</label>${attrs ? control.replace(`id="${id}"`, `id="${id}"${attrs}`) : control}${hint ? `<div class="hint" id="${id}-hint">${hint}</div>` : ''}</div>`;
   };
-  const moneyIn = (id, name, value, placeholder = '') => `<div class="adorn"><span aria-hidden="true">$</span><input id="${id}" name="${name}" inputmode="decimal" autocomplete="off"${placeholder ? ` placeholder="${placeholder}"` : ''} value="${value ?? ''}"></div>`;
+  const moneyIn = (id, name, value, placeholder = '') => `<div class="adorn"><span aria-hidden="true">$</span><input id="${id}" name="${name}" class="num-in" data-num="money" inputmode="decimal" autocomplete="off"${placeholder ? ` placeholder="${placeholder}"` : ''} value="${esc(moneyVal(value))}"></div>`;
   class UserError extends Error { constructor(msg, field) { super(msg); this.field = field; } }
 
   // ---------- data access ----------
@@ -1259,7 +1279,7 @@ const Engine = (() => {
         <div class="sec-head"><h2>Interest schedule</h2><p>${ruleText}</p></div>
         <div class="table-wrap"><table class="sched"><caption class="sr-only" id="sched-cap">Interest schedule, loan ${loanNo(l)}</caption>
           <thead><tr><th>No.</th><th>Period</th><th class="num">Opening balance</th><th class="num">Interest</th><th>Status</th></tr></thead>
-          <tbody>${sched.map(p => `<tr class="${p.state}"><td class="c-n">${p.n}</td><td class="c-period">${fmtDate(p.start)} – ${fmtDate(p.due)}${p.partial ? ' (partial month)' : ''}</td><td class="num c-bal">${money(p.balance)}</td><td class="num c-int">${money(p.interest)}</td><td class="c-status">${periodChip(p, c.asOf)}</td></tr>`).join('')}</tbody>
+          <tbody>${sched.map(p => `<tr class="${p.state}"><td class="c-n">${p.n}</td><td class="c-period">${fmtDate(p.start)} – ${fmtDate(p.due)}${p.partial ? ' (partial month)' : ''}</td><td class="num c-bal">${money2(p.balance)}</td><td class="num c-int">${money2(p.interest)}</td><td class="c-status">${periodChip(p, c.asOf)}</td></tr>`).join('')}</tbody>
         </table></div>
       </section>
       ${l.notes ? `<section><h2>Notes</h2><p class="notes">${esc(l.notes)}</p></section>` : ''}`;
@@ -1516,8 +1536,8 @@ const Engine = (() => {
         <p class="hint table-more" id="report-more" hidden>Scroll the table sideways for more columns.</p>
         <div class="table-wrap report-wrap"><table class="report-table"><caption class="sr-only" id="report-cap">Month by month, ${fmtMonth(rows[0].ym)} to ${fmtMonth(rows[rows.length - 1].ym)}</caption>
           <thead><tr><th scope="col">Month</th><th class="num" scope="col">Interest due</th><th class="num" scope="col">Collected</th><th class="num" scope="col">Principal lent</th><th class="num" scope="col">Principal repaid</th><th class="num" scope="col">Outstanding at month end</th><th class="num" scope="col">Yield</th></tr></thead>
-          <tbody>${rows.slice().reverse().map(r => `<tr><th scope="row">${fmtMonth(r.ym)}</th><td class="num">${money(r.due)}</td><td class="num">${money(r.got)}</td><td class="num">${r.lent ? money(r.lent) : '—'}</td><td class="num">${r.back ? money(r.back) : '—'}</td><td class="num">${money(r.outEnd)}</td><td class="num">${r.yld === null ? '—' : pct(r.yld)}</td></tr>`).join('')}</tbody>
-          <tfoot><tr><th scope="row">12 months</th><td class="num">${money(due)}<small>total</small></td><td class="num">${money(got)}<small>total</small></td><td class="num">${money(sum('lent'))}<small>total</small></td><td class="num">${money(sum('back'))}<small>total</small></td><td class="num">${money(rows[rows.length - 1].outEnd)}<small>end of ${short(last)} ${last.slice(0, 4)}</small></td><td class="num">${pct(avgYld)}<small>monthly average</small></td></tr></tfoot>
+          <tbody>${rows.slice().reverse().map(r => `<tr><th scope="row">${fmtMonth(r.ym)}</th><td class="num">${money2(r.due)}</td><td class="num">${money2(r.got)}</td><td class="num">${r.lent ? money2(r.lent) : '—'}</td><td class="num">${r.back ? money2(r.back) : '—'}</td><td class="num">${money2(r.outEnd)}</td><td class="num">${r.yld === null ? '—' : pct(r.yld)}</td></tr>`).join('')}</tbody>
+          <tfoot><tr><th scope="row">12 months</th><td class="num">${money2(due)}<small>total</small></td><td class="num">${money2(got)}<small>total</small></td><td class="num">${money2(sum('lent'))}<small>total</small></td><td class="num">${money2(sum('back'))}<small>total</small></td><td class="num">${money2(rows[rows.length - 1].outEnd)}<small>end of ${short(last)} ${last.slice(0, 4)}</small></td><td class="num">${pct(avgYld)}<small>monthly average</small></td></tr></tfoot>
         </table></div>
       </section>`;
   }
@@ -1577,7 +1597,7 @@ const Engine = (() => {
       ${exampleBanner()}
       <form class="card" id="settings-form" novalidate>
         <h2>Interest rules</h2>
-        ${field('s-rate', 'Default monthly rate (%)', `<div class="with-chips"><input id="s-rate" name="defaultRate" inputmode="decimal" value="${+(r * 100).toFixed(4)}"></div>`, 'Applies to new loans only. Each loan keeps its own rate.', true)}
+        ${field('s-rate', 'Default monthly rate (%)', `<div class="with-chips"><input id="s-rate" name="defaultRate" class="num-in" data-num="dec" inputmode="decimal" value="${+(r * 100).toFixed(4)}"></div>`, 'Applies to new loans only. Each loan keeps its own rate.', true)}
         <fieldset aria-describedby="s-partial-note"><legend>Interest on a partial final month</legend>
           ${opt('full', 'Full month', 'Settling on the 5th day of a month is charged the whole month’s interest.')}
           ${opt('days', 'Pro rata by day', 'Interest is charged per day, including when part of the principal is repaid mid-month.')}
@@ -1960,7 +1980,7 @@ const Engine = (() => {
     </div>
     ${field(p + '-loc', 'Property location', `<input id="${p}-loc" name="location" autocomplete="off" value="${esc(t.location)}">`, 'Enter this or the title number.')}
     <div class="grid2">
-      ${field(p + '-size', 'Land area (m²)', `<input id="${p}-size" name="sizeM2" inputmode="decimal" value="${t.sizeM2 ?? ''}">`)}
+      ${field(p + '-size', 'Land area (m²)', `<input id="${p}-size" name="sizeM2" class="num-in" data-num="dec" inputmode="decimal" value="${t.sizeM2 ?? ''}">`)}
       ${field(p + '-value', 'Estimated value', moneyIn(p + '-value', 'value', t.value ?? ''))}
     </div>
     ${field(p + '-kept', 'Storage location', `<input id="${p}-kept" name="keptAt" list="${p}-places" autocomplete="off" value="${esc(t.keptAt)}" placeholder="e.g. Office safe">
@@ -1995,8 +2015,8 @@ const Engine = (() => {
         ${field('l-amount', 'Principal amount', moneyIn('l-amount', 'principal', L.principal ?? '', 'e.g. 5,000'), '', true)}
       </div>
       <div class="grid2">
-        ${field('l-rate', 'Monthly interest rate (%)', `<div class="with-chips"><input id="l-rate" name="rate" inputmode="decimal" value="${ratePct}"><button type="button" data-rate="2" aria-label="Set rate to 2%" aria-pressed="${ratePct === 2}">2%</button><button type="button" data-rate="3" aria-label="Set rate to 3%" aria-pressed="${ratePct === 3}">3%</button></div>`, '', true)}
-        ${field('l-term', 'Term (months)', `<input id="l-term" name="termMonths" inputmode="numeric" placeholder="e.g. 12" value="${L.termMonths ?? ''}">`, 'Optional. Leave blank for an open-ended loan.')}
+        ${field('l-rate', 'Monthly interest rate (%)', `<div class="with-chips"><input id="l-rate" name="rate" class="num-in" data-num="dec" inputmode="decimal" value="${ratePct}"><button type="button" data-rate="2" aria-label="Set rate to 2%" aria-pressed="${ratePct === 2}">2%</button><button type="button" data-rate="3" aria-label="Set rate to 3%" aria-pressed="${ratePct === 3}">3%</button></div>`, '', true)}
+        ${field('l-term', 'Term (months)', `<input id="l-term" name="termMonths" class="num-in" inputmode="numeric" placeholder="e.g. 12" value="${L.termMonths ?? ''}">`, 'Optional. Leave blank for an open-ended loan.')}
       </div>
       <div class="infobox" id="l-preview" aria-live="polite"></div>
       ${field('l-notes', 'Notes', `<textarea id="l-notes" name="notes" rows="2">${esc(L.notes)}</textarea>`)}
@@ -2007,7 +2027,7 @@ const Engine = (() => {
         const box = form.querySelector('#l-preview');
         const rateIn = form.querySelector('#l-rate');
         const upd = () => {
-          const P = toNum(fv(form, 'principal')), r = toNum(fv(form, 'rate')) / 100, start = fv(form, 'startDate'), term = fv(form, 'termMonths');
+          const P = toNum(fv(form, 'principal')), r = toNum(fv(form, 'rate')) / 100, start = fv(form, 'startDate'), term = kmDigits(fv(form, 'termMonths'));
           form.querySelectorAll('[data-rate]').forEach(b => b.setAttribute('aria-pressed', String(toNum(rateIn.value) === Number(b.dataset.rate))));
           if (!(P > 0) || !(r >= 0) || !Engine.isDate(start)) { box.textContent = 'Enter the date, principal and rate to preview monthly interest.'; return; }
           box.innerHTML = `<span>Monthly interest: <b class="mono">${money(Engine.round2(P * r))}</b> on the full principal. First interest due <b>${fmtDate(Engine.addMonths(start, 1))}</b>.</span>`
@@ -2023,7 +2043,7 @@ const Engine = (() => {
       },
       onSubmit: async form => {
         let bid = fv(form, 'borrowerId');
-        const start = fv(form, 'startDate'), P = toNum(fv(form, 'principal')), rp = toNum(fv(form, 'rate')), termRaw = fv(form, 'termMonths');
+        const start = fv(form, 'startDate'), P = toNum(fv(form, 'principal')), rp = toNum(fv(form, 'rate')), termRaw = kmDigits(fv(form, 'termMonths'));
         if (!bid) throw new UserError('Select a borrower, or choose “+ Add new borrower”.', 'l-borrower');
         if (bid === '__new' && !fv(form, 'fullName')) throw new UserError('Enter the new borrower’s name.', 'l-bname');
         if (!Engine.isDate(start)) throw new UserError('Enter the disbursement date.', 'l-start');
@@ -2073,7 +2093,7 @@ const Engine = (() => {
       .sort((a, b) => nameOf(a.l.borrowerId).localeCompare(nameOf(b.l.borrowerId)) || ((Number(a.l.number) || 0) - (Number(b.l.number) || 0)));
     if (!choices.length) { toast(S.loans.size ? 'All loans are settled. Create a new loan first.' : 'Create a loan first.'); return; }
     const sel = current || (choices.length === 1 ? choices[0].l.id : '');
-    const fmtIn = n => (Number.isFinite(n) && n > 0 ? String(Engine.round2(n)) : '');
+    const fmtIn = n => (Number.isFinite(n) && n > 0 ? moneyText(n) : '');
     openSheet(sheetShell(isNew ? (payoff ? 'Settle loan' : 'Record payment') : 'Edit payment', `
       ${field('p-loan', 'Loan', `<select id="p-loan" name="loanId"><option value="" disabled ${sel ? '' : 'selected'}>Select loan</option>
         ${choices.map(({ l, c }) => `<option value="${l.id}" ${l.id === sel ? 'selected' : ''}>${esc(nameOf(l.borrowerId))} · ${loanNo(l)}${c.closed ? ' · settled' : ''}</option>`).join('')}</select>`, '', true)}
@@ -2703,7 +2723,7 @@ const Engine = (() => {
       });
       const payments = [...S.payments.values()].sort((a, b) => cmp(a.date, b.date)).map(p => {
         const l = S.loans.get(p.loanId);
-        return { Date: p.date || '', Loan: l ? loanNo(l) : '', Borrower: l ? nameOf(l.borrowerId) : '', Interest: Number(p.interest) || 0, Principal: Number(p.principal) || 0, Total: (Number(p.interest) || 0) + (Number(p.principal) || 0), 'Payment method': p.method || '', 'Reference / note': p.notes || '' };
+        return { Date: p.date || '', Loan: l ? loanNo(l) : '', Borrower: l ? nameOf(l.borrowerId) : '', Interest: Number(p.interest) || 0, Principal: Number(p.principal) || 0, Total: (Number(p.interest) || 0) + (Number(p.principal) || 0), 'Payment method': p.method || '', 'Reference / note': p.notes || '', 'Receipt number': Number(p.receiptNo) ? fmtReceiptNo(Number(p.receiptNo)) : '' };
       });
       const borrowers = [...S.borrowers.values()].sort(byName).map(b => ({ Name: b.name || '', Phone: b.phone || '', 'Alternate phone / Telegram': b.phone2 || '', Address: b.address || '', 'National ID': b.idNumber || '', Guarantor: b.guarantorName || '', 'Guarantor phone': b.guarantorPhone || '', Notes: b.notes || '' }));
       const titles = [...S.titles.values()].sort((a, b) => cmp(a.receivedDate, b.receivedDate)).map(t => {
@@ -2790,6 +2810,16 @@ const Engine = (() => {
     markUnsaved();
     const k = { 'loan-q': 'loanQ', 'title-q': 'titleQ', 'borrower-q': 'borrowerQ', 'pay-q': 'payQ' }[e.target.id];
     if (k) { S.ui[k] = e.target.value; render(); tellMatches(e.target.id); }
+  });
+  // Leaving a money box shows its amount in the money style; leaving a rate or land area box turns a decimal comma into a
+  // dot. An empty box, or text that can't be read, stays as it is. Not an edit: the value is set without an input event.
+  document.addEventListener('focusout', e => {
+    const el = e.target;
+    if (!el.matches || !el.matches('input[data-num]')) return;
+    const v = el.value, n = toNum(v);
+    if (!v.trim() || !Number.isFinite(n)) return;
+    const next = el.dataset.num === 'money' ? moneyText(n) : decPoint(v);
+    if (next !== v) { el.value = next; rememberDraft(el); markUnsaved(); }
   });
   document.addEventListener('change', e => {
     rememberDraft(e.target);
