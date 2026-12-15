@@ -225,6 +225,8 @@ legend { padding: 0 6px; font-weight: 600; font-size: 14px; }
 .check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; cursor: pointer; }
 .check small { display: block; color: var(--muted); font-size: 12.5px; }
 .form-error { color: var(--bad); font-weight: 600; font-size: 14px; }
+.form-error:empty { position: absolute; } /* empty: in the page for screen readers, no room on screen */
+.sheet-foot .form-error { flex: 1 1 100%; margin: 0; }
 .infobox { background: var(--sunk); border-radius: 10px; padding: 12px 14px; font-size: 14px; display: flex; flex-direction: column; gap: 5px; }
 .infobox b { font-weight: 600; }
 .infobox .warn-line { color: var(--warn); font-weight: 600; }
@@ -290,7 +292,7 @@ thead th { font-size: 12px; }
 .icon-btn .ico { width: 20px; height: 20px; }
 input, select, textarea { min-height: 44px; }
 .field { gap: 6px; }
-.req { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--muted); background: var(--sunk); border-radius: 4px; padding: 1px 5px; vertical-align: 1px; }
+.req { font-weight: 400; color: var(--muted); }
 .field-error { color: var(--bad); font-size: 13px; font-weight: 600; }
 [aria-invalid="true"] { border-color: var(--bad); }
 .date-echo { margin-top: -2px; }
@@ -623,7 +625,7 @@ const Engine = (() => {
     borrowers: new Map(), loans: new Map(), payments: new Map(), titles: new Map(), followups: new Map(),
     settings: { ...DEFAULTS }, mode: 'connecting', error: '', canWrite: true, writeKnown: false,
     db: null, assets: null, downloads: null,
-    ui: { loanFilter: 'open', loanQ: '', titleFilter: 'held', titleQ: '', borrowerQ: '', payMonth: 'all', payQ: '' },
+    ui: { loanFilter: 'open', loanQ: '', titleFilter: 'held', titleQ: '', borrowerQ: '', payMonth: 'all', payQ: '', drafts: {}, formErrors: {} },
   };
 
   // ---------- icons (Lucide outline shapes, inline SVG) ----------
@@ -690,7 +692,14 @@ const Engine = (() => {
   const dayWord = n => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
   const groupBy = (items, key) => { const m = new Map(); for (const x of items) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
   const fv = (form, n) => { const el = form.elements.namedItem(n); return el ? String(el.value ?? '').trim() : ''; };
-  const field = (id, label, control, hint = '', req = false) => `<div class="field"><label for="${id}">${label}${req ? '<span class="req" aria-hidden="true">Required</span>' : ''}</label>${req ? control.replace(/<(input|select)\b/, '<$1 aria-required="true"') : control}${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
+  // A field: label, control and a hint tied to the control (plus `notes`, ids of other text that tells how to fill it in).
+  // A required field says "(required)" after its label; screen readers get that from the control's required state,
+  // so the words are hidden from them and they hear "required" once.
+  const field = (id, label, control, hint = '', req = false, notes = '') => {
+    const described = [hint && `${id}-hint`, notes].filter(Boolean).join(' ');
+    const attrs = (req ? ' aria-required="true"' : '') + (described ? ` aria-describedby="${described}"` : ''); // not native required: it marks an empty list "invalid" before anyone types
+    return `<div class="field"><label for="${id}">${label}${req ? '<span class="req" aria-hidden="true"> (required)</span>' : ''}</label>${attrs ? control.replace(`id="${id}"`, `id="${id}"${attrs}`) : control}${hint ? `<div class="hint" id="${id}-hint">${hint}</div>` : ''}</div>`;
+  };
   const moneyIn = (id, name, value, placeholder = '') => `<div class="adorn"><span aria-hidden="true">$</span><input id="${id}" name="${name}" inputmode="decimal" autocomplete="off"${placeholder ? ` placeholder="${placeholder}"` : ''} value="${value ?? ''}"></div>`;
   class UserError extends Error { constructor(msg, field) { super(msg); this.field = field; } }
 
@@ -781,7 +790,16 @@ const Engine = (() => {
     clearTimeout(toastTimer);
     if (!sticky) toastTimer = setTimeout(() => { t.textContent = ''; }, 3400);
   }
-  async function guarded(fn) { try { await fn(); } catch (e) { console.error(e); toast(errText(e)); } }
+  // A change that failed: a message that stays until it is closed and is read out at once (an alert dialog); closing it
+  // puts focus back where it was. Messages that something worked stay toasts.
+  async function failed(title, e) {
+    console.error(e);
+    clearTimeout(toastTimer); $('#toast').textContent = ''; // drop a "…ing" toast
+    const d = $('#ask');
+    while (d.open) await new Promise(r => d.addEventListener('close', r, { once: true }));
+    await ask({ title, body: esc(errText(e)), ok: 'OK', info: true, alert: true });
+  }
+  async function guarded(fn, title) { try { await fn(); } catch (e) { await failed(title, e); } }
 
   // ---------- derived numbers ----------
   function model() {
@@ -1328,37 +1346,37 @@ const Engine = (() => {
       ${exampleBanner()}
       <form class="card" id="settings-form" novalidate>
         <h2>Interest rules</h2>
-        ${field('s-rate', 'Default monthly rate (%)', `<div class="with-chips"><input id="s-rate" name="defaultRate" inputmode="decimal" value="${+(r * 100).toFixed(4)}"></div>`, 'Applies to new loans only. Each loan keeps its own rate.')}
-        <fieldset><legend>Interest on a partial final month</legend>
+        ${field('s-rate', 'Default monthly rate (%)', `<div class="with-chips"><input id="s-rate" name="defaultRate" inputmode="decimal" value="${+(r * 100).toFixed(4)}"></div>`, 'Applies to new loans only. Each loan keeps its own rate.', true)}
+        <fieldset aria-describedby="s-partial-note"><legend>Interest on a partial final month</legend>
           ${opt('full', 'Full month', 'Settling on the 5th day of a month is charged the whole month’s interest.')}
           ${opt('days', 'Pro rata by day', 'Interest is charged per day, including when part of the principal is repaid mid-month.')}
           ${opt('none', 'No charge', 'Only complete months are charged.')}
         </fieldset>
-        <p class="hint">Changes apply to every loan, including settled loans.</p>
-        <p class="form-error" role="alert" hidden></p>
+        <p class="hint" id="s-partial-note">Changes apply to every loan, including settled loans.</p>
+        <p class="form-error" role="alert"></p>
         <div class="btns w"><button class="btn primary" type="submit">Save settings</button></div>
       </form>
       <form class="card" id="biz-form" novalidate>
         <h2>Business details</h2>
-        <p class="lede">Shown at the top of receipts and used as {lender} in reminder messages.</p>
+        <p class="lede" id="s-biz-note">Shown at the top of receipts and used as {lender} in reminder messages.</p>
         <div class="grid2">
-          ${field('s-biz', 'Business name', `<input id="s-biz" name="businessName" autocomplete="off" value="${esc(st.businessName)}" placeholder="e.g. Sok Lending">`)}
-          ${field('s-bizphone', 'Business phone', `<input id="s-bizphone" name="businessPhone" type="tel" autocomplete="off" value="${esc(st.businessPhone)}">`)}
+          ${field('s-biz', 'Business name', `<input id="s-biz" name="businessName" autocomplete="off" value="${esc(st.businessName)}" placeholder="e.g. Sok Lending">`, '', false, 's-biz-note')}
+          ${field('s-bizphone', 'Business phone', `<input id="s-bizphone" name="businessPhone" type="tel" autocomplete="off" value="${esc(st.businessPhone)}">`, '', false, 's-biz-note')}
         </div>
-        <p class="form-error" role="alert" hidden></p>
+        <p class="form-error" role="alert"></p>
         <div class="btns w"><button class="btn primary" type="submit">Save details</button></div>
       </form>
       <form class="card" id="tpl-form" novalidate>
         <h2>Reminder messages</h2>
-        <p class="lede">Words in braces are filled in for each borrower: {name}, {loan}, {amount}, {due}, {days} (days late) and {lender}. Clear a box to go back to the standard wording.</p>
+        <p class="lede" id="s-tpl-note">Words in braces are filled in for each borrower: {name}, {loan}, {amount}, {due}, {days} (days late) and {lender}. Clear a box to go back to the standard wording.</p>
         <fieldset><legend>Language to start with</legend>
           <div class="seg"><label><input type="radio" name="reminderLang" value="km" ${st.reminderLang !== 'en' ? 'checked' : ''}>ខ្មែរ Khmer</label><label><input type="radio" name="reminderLang" value="en" ${st.reminderLang === 'en' ? 'checked' : ''}>English</label></div>
         </fieldset>
-        ${field('s-kmlate', 'Khmer, interest overdue', `<textarea id="s-kmlate" name="tplKmLate" rows="3">${esc(tplText('tplKmLate'))}</textarea>`)}
-        ${field('s-kmdue', 'Khmer, interest coming due', `<textarea id="s-kmdue" name="tplKmDue" rows="3">${esc(tplText('tplKmDue'))}</textarea>`)}
-        ${field('s-enlate', 'English, interest overdue', `<textarea id="s-enlate" name="tplEnLate" rows="3">${esc(tplText('tplEnLate'))}</textarea>`)}
-        ${field('s-endue', 'English, interest coming due', `<textarea id="s-endue" name="tplEnDue" rows="3">${esc(tplText('tplEnDue'))}</textarea>`)}
-        <p class="form-error" role="alert" hidden></p>
+        ${field('s-kmlate', 'Khmer, interest overdue', `<textarea id="s-kmlate" name="tplKmLate" rows="3">${esc(tplText('tplKmLate'))}</textarea>`, '', false, 's-tpl-note')}
+        ${field('s-kmdue', 'Khmer, interest coming due', `<textarea id="s-kmdue" name="tplKmDue" rows="3">${esc(tplText('tplKmDue'))}</textarea>`, '', false, 's-tpl-note')}
+        ${field('s-enlate', 'English, interest overdue', `<textarea id="s-enlate" name="tplEnLate" rows="3">${esc(tplText('tplEnLate'))}</textarea>`, '', false, 's-tpl-note')}
+        ${field('s-endue', 'English, interest coming due', `<textarea id="s-endue" name="tplEnDue" rows="3">${esc(tplText('tplEnDue'))}</textarea>`, '', false, 's-tpl-note')}
+        <p class="form-error" role="alert"></p>
         <div class="btns w"><button class="btn primary" type="submit">Save messages</button></div>
       </form>
       <section class="card">
@@ -1453,12 +1471,56 @@ const Engine = (() => {
     // Every screen has a heading to move focus to; where none is shown, one is there for screen readers only.
     if (!/<h1[\s>]/.test(html)) html = `<h1 class="sr-only">${esc(name)}</h1>` + html;
     view.innerHTML = html;
+    restoreForms();
     screenHeading().tabIndex = -1;
     document.title = `${name} – KamChey Management`;
     if (keep) {
       const el = recall(keep, view);
       if (el) { el.focus({ preventScroll: true }); try { if (keep.start != null) el.setSelectionRange(keep.start, keep.end); } catch (_) { /* not a text input */ } }
       else screenHeading().focus({ preventScroll: true }); // what had focus is gone, for example a deleted payment
+    }
+  }
+
+  // ---------- errors in forms ----------
+  // A wrong field: the message goes under it and is tied to it (before its hint). A fresh error is read out at once and
+  // takes focus; one put back after a redraw does neither.
+  function markField(target, msg, fresh = true) {
+    const box = target.closest('.field');
+    if (!box || target.closest('[hidden]')) return false;
+    const m = document.createElement('div');
+    m.className = 'field-error'; m.id = target.id + '-err'; m.textContent = msg;
+    if (fresh) m.setAttribute('role', 'alert');
+    box.appendChild(m);
+    target.setAttribute('aria-invalid', 'true');
+    target.setAttribute('aria-describedby', [m.id, target.getAttribute('aria-describedby')].filter(Boolean).join(' '));
+    if (fresh) target.focus();
+    return true;
+  }
+  function clearMarks(form) {
+    form.querySelectorAll('.field-error').forEach(x => x.remove());
+    form.querySelectorAll('[aria-invalid]').forEach(x => {
+      x.removeAttribute('aria-invalid');
+      const rest = (x.getAttribute('aria-describedby') || '').split(' ').filter(t => t && t !== x.id + '-err').join(' ');
+      if (rest) x.setAttribute('aria-describedby', rest); else x.removeAttribute('aria-describedby');
+    });
+  }
+  // Forms on the page (Settings) keep, through a redraw such as a data sync, what was typed and not yet saved, and
+  // their errors until the next try. Fields nobody touched show the synced values.
+  const rememberDraft = el => {
+    const f = el && el.form;
+    if (!f || !f.id || !view.contains(f) || !el.name) return;
+    (S.ui.drafts[f.id] ||= {})[el.name] = f.elements.namedItem(el.name).value;
+  };
+  function restoreForms() {
+    for (const [id, vals] of Object.entries(S.ui.drafts)) {
+      const f = document.getElementById(id); if (!f) continue;
+      for (const [name, v] of Object.entries(vals)) { const el = f.elements.namedItem(name); if (el) el.value = v; }
+    }
+    for (const [id, e] of Object.entries(S.ui.formErrors)) {
+      const f = document.getElementById(id); if (!f) continue;
+      const t = e.field && f.querySelector('#' + e.field);
+      if (t) markField(t, e.text, false);
+      else { const line = f.querySelector('.form-error'); line.removeAttribute('role'); line.textContent = e.text; }
     }
   }
 
@@ -1490,11 +1552,7 @@ const Engine = (() => {
     const err = form.querySelector('.form-error');
     let dirty = false;
     form.addEventListener('input', e => { if (e.isTrusted) dirty = true; });
-    const clearErrors = () => {
-      if (err) err.hidden = true;
-      form.querySelectorAll('.field-error').forEach(x => x.remove());
-      form.querySelectorAll('[aria-invalid]').forEach(x => { x.removeAttribute('aria-invalid'); x.removeAttribute('aria-describedby'); });
-    };
+    const clearErrors = () => { if (err) err.textContent = ''; clearMarks(form); };
     form.addEventListener('submit', async e => {
       e.preventDefault();
       const btn = form.querySelector('[type="submit"]');
@@ -1506,14 +1564,7 @@ const Engine = (() => {
       catch (ex) {
         if (!(ex instanceof UserError)) console.error(ex);
         const target = ex instanceof UserError && ex.field ? form.querySelector('#' + ex.field) : null;
-        const box = target && target.closest('.field');
-        if (box && !target.closest('[hidden]')) {
-          const m = document.createElement('div');
-          m.className = 'field-error'; m.id = ex.field + '-err'; m.setAttribute('role', 'alert'); m.textContent = ex.message;
-          box.appendChild(m);
-          target.setAttribute('aria-invalid', 'true'); target.setAttribute('aria-describedby', m.id);
-          target.focus();
-        } else if (err) { err.textContent = errText(ex); err.hidden = false; err.scrollIntoView({ block: 'nearest' }); }
+        if (!(target && markField(target, ex.message)) && err) err.textContent = errText(ex); // above the buttons, read out at once
       } finally { btn.disabled = false; btn.innerHTML = label; }
     });
     const tryClose = async () => {
@@ -1535,20 +1586,21 @@ const Engine = (() => {
   }
   const sheetShell = (title, body, submitLabel) => `<form novalidate>
     <div class="sheet-head"><h2 id="sheet-title">${title}</h2><button type="button" class="icon-btn" data-close aria-label="Close">${ico('x')}</button></div>
-    <div class="sheet-body">${body}<p class="form-error" role="alert" hidden></p></div>
-    <div class="sheet-foot"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn primary">${submitLabel}</button></div>
+    <div class="sheet-body">${body}</div>
+    <div class="sheet-foot"><p class="form-error" role="alert"></p><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn primary">${submitLabel}</button></div>
   </form>`;
 
-  function ask({ title, body, ok, danger = true, info = false }) {
+  function ask({ title, body, ok, danger = true, info = false, alert = false }) {
     return new Promise(resolve => {
       const d = $('#ask');
       d.innerHTML = `<form novalidate><div class="sheet-head"><h2 id="ask-title">${esc(title)}</h2></div>
-        <div class="sheet-body"><p>${body}</p></div>
+        <div class="sheet-body"><p id="ask-body">${body}</p></div>
         <div class="sheet-foot">${info ? '' : '<button type="button" class="btn" id="ask-no">Cancel</button>'}<button type="submit" class="btn ${info ? 'primary' : danger ? 'danger-fill' : 'primary'}" id="ask-yes">${esc(ok)}</button></div></form>`;
       let result = false;
       d.querySelector('form').addEventListener('submit', e => { e.preventDefault(); result = !info; d.close(); });
       const no = d.querySelector('#ask-no'); if (no) no.addEventListener('click', () => d.close());
       d.addEventListener('close', () => resolve(result), { once: true });
+      if (alert) { d.setAttribute('role', 'alertdialog'); d.setAttribute('aria-describedby', 'ask-body'); } else { d.removeAttribute('role'); d.removeAttribute('aria-describedby'); }
       noteOpener(d);
       d.showModal();
     });
@@ -1608,10 +1660,10 @@ const Engine = (() => {
         <datalist id="${p}-doctypes"><option value="Hard title"><option value="Soft title"><option value="Ownership certificate"><option value="Sale contract"></datalist>`)}
     </div>
     <div class="grid2">
-      ${field(p + '-no', 'Title number', `<input id="${p}-no" name="titleNumber" autocomplete="off" value="${esc(t.titleNumber)}">`)}
+      ${field(p + '-no', 'Title number', `<input id="${p}-no" name="titleNumber" autocomplete="off" value="${esc(t.titleNumber)}">`, 'Enter this or the property location.')}
       ${field(p + '-owner', 'Registered owner', `<input id="${p}-owner" name="ownerName" autocomplete="off" value="${esc(t.ownerName)}">`)}
     </div>
-    ${field(p + '-loc', 'Property location', `<input id="${p}-loc" name="location" autocomplete="off" value="${esc(t.location)}">`)}
+    ${field(p + '-loc', 'Property location', `<input id="${p}-loc" name="location" autocomplete="off" value="${esc(t.location)}">`, 'Enter this or the title number.')}
     <div class="grid2">
       ${field(p + '-size', 'Land area (m²)', `<input id="${p}-size" name="sizeM2" inputmode="decimal" value="${t.sizeM2 ?? ''}">`)}
       ${field(p + '-value', 'Estimated value', moneyIn(p + '-value', 'value', t.value ?? ''))}
@@ -1898,10 +1950,10 @@ const Engine = (() => {
       </div>
       ${field('f-note', 'What was said', `<textarea id="f-note" name="note" rows="3" placeholder="e.g. Will pay after the harvest sale">${esc(F.note)}</textarea>`)}
       <fieldset><legend>Promise to pay</legend>
-        <p class="hint">Optional. The dashboard flags the loan if the promised amount has not arrived by this date.</p>
+        <p class="hint" id="f-promise-note">Optional. The dashboard flags the loan if the promised amount has not arrived by this date.</p>
         <div class="grid2">
-          ${field('f-pdate', 'Promised date', `<input id="f-pdate" name="promiseDate" type="date" value="${esc(F.promiseDate || '')}">`)}
-          ${field('f-pamt', 'Promised amount', moneyIn('f-pamt', 'promiseAmount', F.promiseAmount || ''))}
+          ${field('f-pdate', 'Promised date', `<input id="f-pdate" name="promiseDate" type="date" value="${esc(F.promiseDate || '')}">`, '', false, 'f-promise-note')}
+          ${field('f-pamt', 'Promised amount', moneyIn('f-pamt', 'promiseAmount', F.promiseAmount || ''), '', false, 'f-promise-note')}
         </div>
       </fieldset>`, isNew ? 'Save follow-up' : 'Save changes'), {
       onSubmit: async form => {
@@ -1922,7 +1974,7 @@ const Engine = (() => {
   async function deleteFollowup(id) {
     const f = S.followups.get(id); if (!f) return;
     if (!await ask({ title: 'Delete this follow-up?', body: `${esc(FU_KIND[f.kind] || 'Note')} on ${fmtDate(f.date)}${f.note ? `: “${esc(f.note)}”` : ''}.`, ok: 'Delete follow-up' })) return;
-    await guarded(async () => { await drop('followups/' + id); toast('Follow-up deleted'); });
+    await guarded(async () => { await drop('followups/' + id); toast('Follow-up deleted'); }, 'The follow-up wasn’t deleted');
   }
 
   // ---------- reminders ----------
@@ -2095,21 +2147,21 @@ const Engine = (() => {
     await guarded(async () => {
       for (const f of [...S.followups.values()].filter(x => x.loanId === id)) await drop('followups/' + f.id);
       await drop('loans/' + id); location.hash = 'loans'; toast('Loan deleted');
-    });
+    }, 'The loan wasn’t deleted');
   }
   async function deletePayment(id) {
     const p = S.payments.get(id); if (!p) return;
     const l = S.loans.get(p.loanId);
     const amt = (Number(p.interest) || 0) + (Number(p.principal) || 0);
     if (!await ask({ title: 'Delete this payment?', body: `${money(amt)} received ${fmtDate(p.date)}${l ? ` for ${esc(nameOf(l.borrowerId))}, ${loanNo(l)}` : ''}. The loan’s balance and interest will be recalculated without it.`, ok: 'Delete payment' })) return;
-    await guarded(async () => { await drop('payments/' + id); toast('Payment deleted'); });
+    await guarded(async () => { await drop('payments/' + id); toast('Payment deleted'); }, 'The payment wasn’t deleted');
   }
   async function deleteBorrower(id) {
     const b = S.borrowers.get(id); if (!b) return;
     const n = [...S.loans.values()].filter(l => l.borrowerId === id).length;
     if (n) { await ask({ title: `${b.name} has ${plural(n, 'loan')}`, body: 'Delete their loans first if this borrower was added by mistake. Otherwise keep them for your records.', ok: 'OK', info: true }); return; }
     if (!await ask({ title: `Delete ${b.name}?`, body: 'This permanently removes their contact details.', ok: 'Delete borrower' })) return;
-    await guarded(async () => { await drop('borrowers/' + id); location.hash = 'borrowers'; toast('Borrower deleted'); });
+    await guarded(async () => { await drop('borrowers/' + id); location.hash = 'borrowers'; toast('Borrower deleted'); }, 'The borrower wasn’t deleted');
   }
   async function deleteTitle(id) {
     const t = S.titles.get(id); if (!t) return;
@@ -2118,12 +2170,12 @@ const Engine = (() => {
       await drop('titles/' + id);
       for (const a of Array.isArray(t.photos) ? t.photos : []) { try { if (S.assets) await S.assets.delete(a); } catch (e) { console.warn(e); } }
       toast('Collateral record deleted');
-    });
+    }, 'The collateral record wasn’t deleted');
   }
   async function unreturn(id) {
     const t = S.titles.get(id); if (!t) return;
     if (!await ask({ title: `Undo return of ${t.titleNumber || 'this title'}?`, body: `Title ${esc(t.titleNumber || '')} will be listed as held again.`, ok: 'Undo return', danger: false })) return;
-    await guarded(async () => { await patch('titles/' + id, { status: 'Held', returnedDate: '', returnedTo: '', returnNote: '', updatedAt: new Date().toISOString() }); toast('Return undone'); });
+    await guarded(async () => { await patch('titles/' + id, { status: 'Held', returnedDate: '', returnedTo: '', returnNote: '', updatedAt: new Date().toISOString() }); toast('Return undone'); }, 'The return wasn’t undone');
   }
 
   async function shrink(file) {
@@ -2155,9 +2207,10 @@ const Engine = (() => {
       try {
         const cur = ((S.titles.get(titleId) || {}).photos || []).slice();
         await patch('titles/' + titleId, { photos: cur.concat(added), updatedAt: new Date().toISOString() });
-      } catch (e) { toast(errText(e)); return; }
+      } catch (e) { await failed(added.length > 1 ? 'The photos weren’t added' : 'The photo wasn’t added', e); return; }
     }
-    toast(failure ? errText(failure) : added.length === 1 ? 'Photo added' : `${added.length} photos added`);
+    if (failure) { await failed(added.length ? `${added.length} of ${files.length} photos added` : files.length > 1 ? 'The photos weren’t added' : 'The photo wasn’t added', failure); return; }
+    toast(added.length === 1 ? 'Photo added' : `${added.length} photos added`);
   }
   function showPhoto(titleId, assetId) {
     const t = S.titles.get(titleId) || {};
@@ -2177,7 +2230,7 @@ const Engine = (() => {
       await patch('titles/' + titleId, { photos: cur.filter(x => x !== assetId), updatedAt: new Date().toISOString() });
       try { if (S.assets) await S.assets.delete(assetId); } catch (e) { console.warn(e); }
       toast('Photo deleted');
-    });
+    }, 'The photo wasn’t deleted');
   }
 
   async function removeExamples() {
@@ -2205,7 +2258,7 @@ const Engine = (() => {
       }
       location.hash = 'home';
       toast('Sample data cleared');
-    });
+    }, 'The sample data wasn’t cleared');
   }
 
   // ---------- Excel export: a small .xlsx built in the page (uncompressed zip, inline strings) ----------
@@ -2346,10 +2399,12 @@ const Engine = (() => {
     }
   });
   document.addEventListener('input', e => {
+    rememberDraft(e.target);
     const k = { 'loan-q': 'loanQ', 'title-q': 'titleQ', 'borrower-q': 'borrowerQ', 'pay-q': 'payQ' }[e.target.id];
     if (k) { S.ui[k] = e.target.value; render(); }
   });
   document.addEventListener('change', e => {
+    rememberDraft(e.target);
     if (e.target.id === 'pay-month') { S.ui.payMonth = e.target.value; render(); }
     if (e.target.matches && e.target.matches('input[data-photo]')) { const files = [...e.target.files]; e.target.value = ''; uploadPhotos(e.target.dataset.photo, files); }
   });
@@ -2358,12 +2413,12 @@ const Engine = (() => {
     if (!['settings-form', 'biz-form', 'tpl-form'].includes(form.id)) return;
     e.preventDefault();
     const err = form.querySelector('.form-error');
-    err.hidden = true;
+    err.setAttribute('role', 'alert'); err.textContent = ''; clearMarks(form); delete S.ui.formErrors[form.id];
     let changes;
     if (form.id === 'settings-form') {
       const rp = toNum(fv(form, 'defaultRate'));
       const partial = fv(form, 'partialMonth');
-      if (!(rp >= 0 && rp <= 100)) { err.textContent = 'Enter the monthly rate as a percent, for example 2.'; err.hidden = false; return; }
+      if (!(rp >= 0 && rp <= 100)) { S.ui.formErrors[form.id] = { field: 's-rate', text: 'Enter the monthly rate as a percent, for example 2.' }; markField(form.querySelector('#s-rate'), S.ui.formErrors[form.id].text); return; }
       changes = { defaultRate: Math.round(rp * 10000) / 1000000, partialMonth: ['full', 'days', 'none'].includes(partial) ? partial : 'full' };
     } else if (form.id === 'biz-form') {
       changes = { businessName: fv(form, 'businessName'), businessPhone: fv(form, 'businessPhone') };
@@ -2375,8 +2430,14 @@ const Engine = (() => {
     const btn = form.querySelector('[type="submit"]');
     const memo = focusMemo(btn);
     btn.disabled = true;
-    try { await saveSettings(changes); toast(form.id === 'tpl-form' ? 'Messages saved' : form.id === 'biz-form' ? 'Details saved' : 'Settings saved'); }
-    catch (ex) { err.textContent = errText(ex); err.hidden = false; }
+    try { await saveSettings(changes); delete S.ui.drafts[form.id]; toast(form.id === 'tpl-form' ? 'Messages saved' : form.id === 'biz-form' ? 'Details saved' : 'Settings saved'); }
+    catch (ex) {
+      console.error(ex);
+      S.ui.formErrors[form.id] = { text: errText(ex) };
+      const line = (document.getElementById(form.id) || form).querySelector('.form-error'); // the form may have been redrawn
+      line.setAttribute('role', 'alert'); line.textContent = S.ui.formErrors[form.id].text; // above the Save button, read out at once
+      line.scrollIntoView({ block: 'nearest' });
+    }
     finally { btn.disabled = false; refocus(memo); }
   });
   document.addEventListener('error', e => {
@@ -2384,7 +2445,7 @@ const Engine = (() => {
     if (img && img.tagName === 'IMG' && img.closest('.thumb')) img.closest('.thumb').classList.add('broken');
   }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('details.menu-wrap[open]').forEach(m => { m.open = false; m.querySelector('summary').focus(); }); });
-  window.addEventListener('hashchange', () => { document.querySelectorAll('details.menu-wrap[open]').forEach(m => { m.open = false; }); render(); window.scrollTo(0, 0); screenHeading().focus({ preventScroll: true }); });
+  window.addEventListener('hashchange', () => { S.ui.drafts = {}; S.ui.formErrors = {}; document.querySelectorAll('details.menu-wrap[open]').forEach(m => { m.open = false; }); render(); window.scrollTo(0, 0); screenHeading().focus({ preventScroll: true }); });
   // Scroll padding as tall as the sticky header, and on phones as tall as the tab bar at the bottom,
   // so neither covers the focused element (see html in the styles).
   const header = $('.top'), tabBar = $('.tabs');
