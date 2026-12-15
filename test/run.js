@@ -756,7 +756,7 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     ['Edit collateral', 'loan-lex4', async p => { await p.click('details.menu-wrap:has([data-act=edit-title]) > summary'); await p.click('[data-act=edit-title]'); }, ['t-loan']],
     ['Return collateral', 'loan-lex4', p => p.click('[data-act=return-title]'), ['r-date']],
     ['Add borrower', 'borrowers', p => p.click('.page-head [data-act=new-borrower]'), ['b-name']],
-    ['Edit borrower', 'borrower-bexsophea', p => p.click('.head-actions [data-act=edit-borrower]'), ['b-name']],
+    ['Edit borrower', 'borrower-bexsophea', async p => { await p.click('.head-actions summary'); await p.click('.head-actions [data-act=edit-borrower]'); }, ['b-name']], // in the More menu (B-28)
     ['Follow-up', 'loan-lex4', p => p.click('.sec-head [data-act=add-fu]'), ['f-date']],
     ['Reminder', 'loan-lex4', p => p.click('.sec-head [data-act=remind]'), []],
     ['Settings', 'more', null, ['s-rate']],
@@ -1088,7 +1088,7 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
         await go(page, h); const m = await mains(page, '.top, #view');
         if (m.length > 1) bad.push(`${vw.width}px #${h}: ${m.join(', ')}`);
       }
-      for (const [what, h, sel, keep] of [['reminder', 'loan-lex4', '.sec-head [data-act=remind]', ['Copy message', 'Share to Telegram', 'Done']], ['receipt', 'payments', null, ['Save as image', 'Copy text', 'Share to Telegram', 'Done']] /* no Cancel in these two (B-17) */, ['record payment', 'loan-lex4', '.head-actions [data-act=pay]', ['Cancel', 'Save payment']], ['follow-up', 'loan-lex4', '.sec-head [data-act=add-fu]', ['Cancel', 'Save follow-up']]]) {
+      for (const [what, h, sel, keep] of [['reminder', 'loan-lex4', '.sec-head [data-act=remind]', ['Copy message', 'Share to Telegram', 'Done']], ['receipt', 'payments', null, ['Save as image', 'Copy text', 'Share to Telegram', 'Done']] /* no Cancel in these two (B-17); add dialogs save under the opener's name (A-34) */, ['record payment', 'loan-lex4', '.head-actions [data-act=pay]', ['Cancel', 'Record payment']], ['follow-up', 'loan-lex4', '.sec-head [data-act=add-fu]', ['Cancel', 'Add follow-up']]]) {
         await go(page, h);
         if (sel) await page.click(sel); else { await page.click('.row:first-child summary'); await page.click('.row:first-child [data-act=receipt]'); }
         await settle(page);
@@ -2007,6 +2007,198 @@ const out = path.join(__dirname, 'shots'); fs.mkdirSync(out, { recursive: true }
     if (!onPays.includes('Show receipt') || onPays.includes('Receipt')) bad.push(`payments menu: ${[...new Set(onPays.filter(x => /receipt/i.test(x)))].join(', ')}`);
     check('B-24 one action, one name: “Remind”, “Add follow-up” and “Show receipt” in buttons and menus', !bad.length, bad.join('; '));
     await ctx.close();
+  });
+
+  // 15. Small leftovers (audit rows A-18, A-19, A-20, A-21, A-27, A-28, A-34, B-28, and four leftovers of earlier reports).
+  const PHOTO = 'atest0000000000000000000000000001'; // a made-up photo: there is no such file, so here it fails to load
+  const addPhoto = async p => { await p.evaluate(async id => { const db = await window.claude.use('db'); await db.doc('titles/tex4').update({ photos: [id] }); }, PHOTO); await settle(p, 200); };
+  const TRANSPARENT = c => c === 'transparent' || /^rgba\(.*,\s*0\)$/.test(c);
+
+  await attempt('A-18 in the photo viewer “Delete photo” is red, quieter than Close and kept apart from it; focus starts on Close', async () => {
+    const bad = [];
+    for (const width of [390, 1280]) for (const dark of [false, true]) {
+      ({ ctx, page } = await open({ viewport: { width, height: 844 }, dark }));
+      await addPhoto(page); await go(page, 'loan-lex4'); await press(page, '.thumb[data-id=tex4]');
+      const r = await page.evaluate(() => {
+        const del = document.querySelector('#lb-del'), close = document.querySelector('#lb-close');
+        if (!del || !close) return null;
+        const probe = document.createElement('span'); probe.style.color = 'var(--bad)'; document.body.append(probe); const red = getComputedStyle(probe).color; probe.remove();
+        const a = del.getBoundingClientRect(), b = close.getBoundingClientRect(), cs = getComputedStyle(del), cc = getComputedStyle(close);
+        return { red: cs.color === red, delBorder: cs.borderTopColor, delBg: cs.backgroundColor, closeBorder: cc.borderTopColor, gap: Math.abs(a.top - b.top) < 4 ? Math.round(b.left - a.right) : 'own line', focus: document.activeElement && document.activeElement.id };
+      });
+      const where = `${width} px${dark ? ' dark' : ''}`;
+      if (!r) bad.push(`${where}: no Delete photo`);
+      else if (!r.red || !TRANSPARENT(r.delBorder) || !TRANSPARENT(r.delBg) || TRANSPARENT(r.closeBorder) || (r.gap !== 'own line' && r.gap < 24) || r.focus !== 'lb-close') bad.push(`${where}: ${JSON.stringify(r)}`);
+      await ctx.close();
+    }
+    check('A-18 in the photo viewer “Delete photo” is red, quieter than Close and kept apart from it; focus starts on Close', !bad.length, bad.join('; '));
+  });
+
+  await attempt('A-19 when typing stops in a search box, screen readers hear how many rows it shows; nothing changes on screen', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    const heard = () => page.evaluate(() => [...document.querySelectorAll('[role=status], [role=alert], [aria-live]')].filter(e => !e.closest('#view') && e.id !== 'toast').map(e => e.textContent.trim()).filter(Boolean).join(' | '));
+    for (const [h, sel, q, rows, noun] of [['loans', '#loan-q', 'L-00', '#view .list > .row', 'loan'], ['titles', '#title-q', 'EX-04', '#view .stack > .title-card', 'collateral record'], ['borrowers', '#borrower-q', 'zzz', '#view .list > .row', 'borrower'], ['payments', '#pay-q', 'cash', '#view [role=listitem]', 'payment']]) {
+      await go(page, h); await page.focus(sel); await page.keyboard.type(q, { delay: 120 });
+      const box = { mask: [page.locator(sel).locator('xpath=..')] }; // the box's row: its text cursor and focus ring change by a pixel, on main too
+      const mid = await heard(), still = await page.screenshot(box);
+      await settle(page, 1100);
+      const end = await heard(), after = await page.screenshot(box), n = await page.locator(rows).count();
+      const want = n ? `${n} ${noun}${n === 1 ? '' : 's'} found.` : `No ${noun}s found.`;
+      if (mid || end !== want || !still.equals(after)) bad.push(`${h}: while typing "${mid}", then "${end}" (want "${want}")${still.equals(after) ? '' : ', the screen changed'}`);
+    }
+    check('A-19 when typing stops in a search box, screen readers hear how many rows it shows; nothing changes on screen', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('A-20 placeholder text is at least 4.5:1 in light and dark, and still fainter than typed text', async () => {
+    const bad = [];
+    for (const dark of [false, true]) {
+      ({ ctx, page } = await open({ dark }));
+      for (const [h, sel] of [['loans', '#loan-q'], ['more', '#s-biz']]) {
+        await go(page, h);
+        const r = await page.evaluate(sel => {
+          const rgb = c => c.match(/[\d.]+/g).slice(0, 3).map(Number);
+          const lum = c => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; const [r, g, b] = rgb(c); return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+          const ratio = (a, b) => { const x = lum(a), y = lum(b); return Math.round((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) * 100) / 100; };
+          const i = document.querySelector(sel), ph = getComputedStyle(i, '::placeholder'), cs = getComputedStyle(i);
+          return { placeholder: ratio(ph.color, cs.backgroundColor), opacity: ph.opacity, typed: ratio(cs.color, cs.backgroundColor) };
+        }, sel);
+        if (!(r.placeholder >= 4.5) || r.opacity !== '1' || !(r.placeholder < r.typed)) bad.push(`${dark ? 'dark' : 'light'} ${sel}: ${JSON.stringify(r)}`);
+      }
+      await ctx.close();
+    }
+    check('A-20 placeholder text is at least 4.5:1 in light and dark, and still fainter than typed text', !bad.length, bad.join('; '));
+  });
+
+  await attempt('A-21 choosing “+ Add new borrower” in New loan leaves focus on the list; the new fields come next in Tab order', async () => {
+    ({ ctx, page } = await open({ hash: '#loans' }));
+    await page.click('.page-head [data-act=new-loan]'); await settle(page);
+    await page.focus('#l-borrower'); await page.selectOption('#l-borrower', '__new'); await settle(page);
+    const after = await page.evaluate(() => ({ focus: document.activeElement.id, shown: !document.querySelector('#l-newb').hidden }));
+    await page.keyboard.press('Tab');
+    const next = await page.evaluate(() => document.activeElement.id);
+    check('A-21 choosing “+ Add new borrower” in New loan leaves focus on the list; the new fields come next in Tab order', after.focus === 'l-borrower' && after.shown && next === 'l-bname', JSON.stringify({ ...after, next }));
+    await ctx.close();
+  });
+
+  await attempt('A-27 a photo that can’t be loaded says so, on its square and in the photo viewer', async () => {
+    ({ ctx, page } = await open({ viewport: { width: 390, height: 844 } }));
+    await addPhoto(page); await go(page, 'loan-lex4'); await settle(page, 300);
+    const sq = await page.evaluate(() => {
+      const t = document.querySelector('.thumb[data-id=tex4]'), s = t && [...t.querySelectorAll('*')].find(e => e.children.length === 0 && e.textContent.trim() && e.getClientRects().length);
+      if (!s) return { text: t ? t.innerText.trim() : 'no square' };
+      const a = t.getBoundingClientRect(), b = s.getBoundingClientRect();
+      return { text: t.innerText.trim(), fits: b.left >= a.left && b.right <= a.right && b.top >= a.top && b.bottom <= a.bottom && s.scrollWidth <= s.clientWidth + 1 && s.scrollHeight <= s.clientHeight + 1 };
+    });
+    const ax = await axOf(page, '.thumb[data-id=tex4]');
+    await press(page, '.thumb[data-id=tex4]'); await settle(page, 300);
+    const big = await page.evaluate(() => { const f = document.querySelector('#lightbox figure'); const e = [...f.querySelectorAll('*')].find(x => x.children.length === 0 && /couldn’t be loaded/.test(x.textContent)); return { text: e ? e.textContent.trim() : '', h: e ? Math.round(e.getBoundingClientRect().height) : 0 }; });
+    const ok = sq.text === 'Photo couldn’t be loaded' && sq.fits && /couldn’t be loaded/.test(ax.description) && big.text === 'Photo couldn’t be loaded' && big.h >= 100;
+    check('A-27 a photo that can’t be loaded says so, on its square and in the photo viewer', ok, JSON.stringify({ sq, heard: ax && `${ax.name} / ${ax.description}`, big }));
+    await ctx.close();
+  });
+
+  await attempt('A-28 an empty Payments screen gives the next step: “Record payment”, or create a loan first', async () => {
+    const noPays = Object.fromEntries(Object.entries(seed).filter(([k]) => !k.startsWith('payments/')));
+    const noLoans = Object.fromEntries(Object.entries(noPays).filter(([k]) => !/^(loans|titles|followups)\//.test(k)));
+    ({ ctx, page } = await open({ hash: '#payments' }, noPays));
+    const a = await page.textContent('#view .calm'), btn = await page.textContent('#view .page-head [data-act=pay]');
+    await ctx.close();
+    ({ ctx, page } = await open({ hash: '#payments' }, noLoans));
+    const b = await page.textContent('#view .calm');
+    await ctx.close();
+    check('A-28 an empty Payments screen gives the next step: “Record payment”, or create a loan first', btn.trim() === 'Record payment' && a.includes('“Record payment”') && !/loan first/i.test(a) && /create a loan first/i.test(b), `with loans: "${a}"; without: "${b}"`);
+  });
+
+  await attempt('A-34 an “add” dialog’s save button has the name of the button that opens it; New loan and edits keep theirs', async () => {
+    ({ ctx, page } = await open());
+    const bad = [];
+    const submit = () => page.evaluate(() => document.querySelector('#sheet button[type=submit]').textContent.trim());
+    for (const [want, h, opener, menu] of [['Record payment', 'loan-lex4', '.head-actions [data-act=pay]'], ['Add collateral', 'loan-lex4', '.sec-head [data-act=add-title]'], ['Add follow-up', 'loan-lex4', '.sec-head [data-act=add-fu]'], ['Create loan', 'loans', '.page-head [data-act=new-loan]'], ['Save changes', 'loan-lex4', '[data-act=edit-title][data-id=tex4]', true], ['Save changes', 'loan-lex4', '[data-act=edit-fu][data-id=fex1]', true]]) {
+      await go(page, h);
+      const name = (await page.textContent(opener)).trim();
+      if (menu) await menuPress(page, opener); else { await page.click(opener); await settle(page); }
+      const got = await submit();
+      if (got !== want || (!menu && want !== 'Create loan' && name !== want)) bad.push(`“${name}” opens a dialog saved with “${got}” (want “${want}”)`);
+      await closeSheet(page);
+    }
+    check('A-34 an “add” dialog’s save button has the name of the button that opens it; New loan and edits keep theirs', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('B-28 the borrower record has “Edit borrower” in its More menu, above Delete, as the loan record does', async () => {
+    ({ ctx, page } = await open({ hash: '#borrower-bexsophea' }));
+    const r = await page.evaluate(() => { const head = document.querySelector('.head-actions'); return { buttons: [...head.querySelectorAll(':scope > .btn')].map(b => b.textContent.trim()), menu: [...head.querySelectorAll('.menu > *')].map(e => (e.localName === 'hr' ? '—' : e.textContent.trim())) }; });
+    await go(page, 'loan-lex4');
+    const loan = await page.evaluate(() => [...document.querySelectorAll('.head-actions .menu > *')].map(e => (e.localName === 'hr' ? '—' : e.textContent.trim())).slice(-3));
+    await go(page, 'borrower-bexsophea'); await menuPress(page, '[data-act=edit-borrower]');
+    const title = await page.textContent('#sheet-title');
+    check('B-28 the borrower record has “Edit borrower” in its More menu, above Delete, as the loan record does', !r.buttons.includes('Edit borrower') && r.menu.join() === 'Edit borrower,—,Delete borrower' && loan.join() === 'Edit loan,—,Delete loan' && title === 'Edit borrower', JSON.stringify({ ...r, loan, title }));
+    await ctx.close();
+  });
+
+  await attempt('Leftover: each collateral card’s “Mark as returned” and “More collateral actions” say which title they are for; the screen stays the same', async () => {
+    ({ ctx, page } = await open({ hash: '#titles' }));
+    const cards = await page.evaluate(() => [...document.querySelectorAll('#view .title-card')].map(c => ({ id: c.querySelector('[data-act=edit-title]').dataset.id, no: c.querySelector('.deed').textContent.trim(), text: c.querySelector('[data-act=return-title]') && c.querySelector('[data-act=return-title]').innerText.trim() })));
+    const bad = [], names = [];
+    for (const c of cards) {
+      const ret = await axOf(page, `[data-act=return-title][data-id="${c.id}"]`), more = await axOf(page, `details.menu-wrap:has([data-id="${c.id}"]) > summary`);
+      for (const [x, start] of [[ret, 'Mark as returned'], [more, 'More collateral actions']]) {
+        if (!x) continue;
+        names.push(x.name);
+        if (!x.name.startsWith(start) || !x.name.includes(c.no)) bad.push(`${c.no}: "${x.name}"`);
+      }
+      if (c.text !== null && c.text !== 'Mark as returned') bad.push(`${c.no}: shows "${c.text}"`);
+    }
+    if (cards.length < 2 || new Set(names).size !== names.length) bad.push(`names repeat: ${names.join(' | ')}`);
+    check('Leftover: each collateral card’s “Mark as returned” and “More collateral actions” say which title they are for; the screen stays the same', !bad.length, bad.join('; '));
+    await ctx.close();
+  });
+
+  await attempt('Leftover: the Dashboard’s greyed-out “Export to Excel” says why, as “Save as image” does', async () => {
+    const at = '2026-10-27T00:00:00.000Z';
+    const s2 = { ...seed, 'settings/main': { ...(seed['settings/main'] || {}), lastExportAt: '' },
+      'borrowers/btest': { name: 'Test Borrower (test)', phone: '', phone2: '', address: '', idNumber: '', guarantorName: '', guarantorPhone: '', notes: '', createdAt: at, updatedAt: at },
+      'loans/ltest': { number: 9, borrowerId: 'btest', startDate: '2026-06-01', principal: 1000, rate: 0.02, termMonths: 12, notes: '(test)', createdAt: at, updatedAt: at } }; // not a sample: the backup banner shows
+    const c = await newContext({ viewport: { width: 1280, height: 900 }, timezoneId: 'Asia/Phnom_Penh' });
+    await c.addInitScript({ path: path.join(__dirname, 'mock.js') });
+    await c.addInitScript(`window.__mockInit(${JSON.stringify(s2)}); window.__noCaps = ['downloads'];`);
+    await c.addInitScript(() => { const fixed = new Date('2026-10-27T20:30:00+07:00').getTime(); const D = Date; class FD extends D { constructor(...a) { super(...(a.length ? a : [fixed])); } static now() { return fixed; } } window.Date = FD; });
+    const p = await c.newPage(); p.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    await p.goto(url); await p.waitForFunction(() => !document.querySelector('#view').textContent.includes('Loading your records'), null, { timeout: 5000 }); await settle(p, 200);
+    const r = await p.evaluate(() => { const b = document.querySelector('.banner [data-act=export]'); return b ? { disabled: b.disabled, hints: [...b.closest('.banner').querySelectorAll('.hint')].filter(h => h.getClientRects().length).map(h => h.textContent) } : null; });
+    const ax = r && await axOf(p, '.banner [data-act=export]');
+    check('Leftover: the Dashboard’s greyed-out “Export to Excel” says why, as “Save as image” does', !!r && r.disabled && r.hints.includes('Export is available when this page is open in Claude.') && /available when this page is open in Claude/.test(ax.description), JSON.stringify({ ...r, heard: ax && ax.description }));
+    await c.close();
+  });
+
+  await attempt('Leftover: “Undo return” says what it is doing while it works, as the deletes do', async () => {
+    ({ ctx, page } = await open());
+    await page.evaluate(async () => { const db = await window.claude.use('db'); await db.doc('titles/tex1').update({ status: 'Returned', returnedDate: '2026-10-20', returnedTo: 'Owner (test)', returnNote: '' }); });
+    await go(page, 'loan-lex1'); await page.evaluate(() => { window.__slow = { writes: 600 }; });
+    await press(page, '[data-act=unreturn-title][data-id=tex1]');
+    await page.focus('#ask-yes'); await page.keyboard.press('Enter'); await settle(page, 200);
+    const mid = await page.evaluate(() => { const d = document.querySelector('#ask'); return d.open ? { text: d.querySelector('#ask-yes').textContent, disabled: d.querySelector('#ask-yes').disabled, cancelOff: d.querySelector('#ask-no').disabled } : { open: false }; });
+    await page.waitForFunction(() => !document.querySelector('#ask').open, null, { timeout: 20000 });
+    await page.waitForFunction(() => document.getElementById('toast').textContent === 'Return undone', null, { timeout: 20000 }).catch(() => {});
+    const end = await page.evaluate(() => ({ toast: document.getElementById('toast').textContent, status: window.__store.get('titles/tex1').status }));
+    check('Leftover: “Undo return” says what it is doing while it works, as the deletes do', mid.text === 'Undoing…' && mid.disabled && mid.cancelOff && end.toast === 'Return undone' && end.status === 'Held', JSON.stringify({ mid, ...end }));
+    await ctx.close();
+  });
+
+  await attempt('Leftover: on a very short screen (a window at 400 %) the header scrolls away with the page; phones and computers keep it in place', async () => {
+    const bad = [];
+    for (const [w, h, stays] of [[320, 180, false], [480, 240, false], [320, 568, true], [390, 844, true], [667, 320, true], [844, 390, true], [1280, 800, true]]) {
+      ({ ctx, page } = await open({ viewport: { width: w, height: h } }));
+      await page.evaluate(() => window.scrollTo(0, 300)); await settle(page, 200);
+      const r = await page.evaluate(() => { const t = document.querySelector('.top').getBoundingClientRect(), tabs = document.querySelector('.tabs'); return { top: Math.round(t.top), bottom: Math.round(t.bottom), scrolled: Math.round(scrollY), pad: getComputedStyle(document.documentElement).getPropertyValue('--top-h').trim(), tabsFixed: getComputedStyle(tabs).position === 'fixed', tabsBottom: Math.round(tabs.getBoundingClientRect().bottom) }; });
+      const phone = w <= 560;
+      if (r.scrolled < 100) bad.push(`${w}×${h}: the page did not scroll`);
+      else if ((stays ? r.top !== 0 || r.pad === '0px' : r.bottom > 0 || r.pad !== '0px') || (phone && (!r.tabsFixed || r.tabsBottom !== h))) bad.push(`${w}×${h}: ${JSON.stringify(r)}`);
+      await ctx.close();
+    }
+    check('Leftover: on a very short screen (a window at 400 %) the header scrolls away with the page; phones and computers keep it in place', !bad.length, bad.join('; '));
   });
 
   await browser.close();

@@ -554,6 +554,27 @@ input, select, textarea { min-height: 44px; }
 .tpl-preview b { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 2px; }
 /* B-31: each reminder message box is as tall as its text (see fitBoxes). */
 #tpl-form textarea { overflow-y: hidden; }
+/* ---- Audit 2, PR 7: small leftovers ---- */
+/* A-20: placeholder text is at least 4.5:1 on a field (light 4.75:1, dark 4.94:1) and still fainter than typed text (15:1). */
+:root { --placeholder: #626F6A; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --placeholder: #7A8782; } }
+:root[data-theme="dark"] { --placeholder: #7A8782; }
+::placeholder { color: var(--placeholder); opacity: 1; }
+/* A-18: in the photo viewer, Delete photo is red with no border, like the deletes in the More menus, and kept well
+   away from Close, which sits at the right end. */
+.btn.quiet { border-color: transparent; background: none; }
+.btn.quiet:hover { background: var(--sunk); }
+.viewer figcaption { justify-content: flex-start; }
+.viewer #lb-del { margin-right: 24px; }
+.viewer #lb-close { margin-left: auto; }
+/* A-27: a photo that can't be loaded says so in its place. */
+.photo-fail { display: flex; align-items: center; justify-content: center; text-align: center; color: var(--muted); background: var(--sunk); border-radius: 8px; }
+.viewer .photo-fail { min-height: 200px; min-width: min(360px, calc(100vw - 44px)); padding: 24px; font-size: 14px; }
+.thumb { position: relative; }
+.thumb .photo-fail { position: absolute; inset: 0; padding: 4px; border-radius: 0; font-size: 12px; line-height: 1.15; }
+/* On a very short screen (a window zoomed to 400 % is about 320 by 180) the header scrolls away with the page,
+   so the page isn't squeezed between it and the tab bar. Phones and computers are taller and keep it in place. */
+@media (max-height: 300px) { .top { position: relative; top: auto; } }
 </style>
 
 <header class="top">
@@ -598,6 +619,7 @@ input, select, textarea { min-height: 44px; }
 <dialog class="sheet narrow" id="ask" aria-labelledby="ask-title" aria-describedby="ask-body"></dialog>
 <dialog class="viewer" id="lightbox" aria-label="Title photo"></dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="sr-only" id="search-status" role="status" aria-live="polite"></div>
 
 <script>
 /* ENGINE START */
@@ -771,6 +793,7 @@ const Engine = (() => {
   document.querySelectorAll('i[data-icon]').forEach(el => { el.outerHTML = ico(el.dataset.icon); });
   const moreMenu = (label, items) => `<details class="menu-wrap w"><summary class="btn" aria-label="${label}">${ico('more')}<span class="hide-phone">More</span></summary><div class="menu">${items}</div></details>`;
   const dotsMenu = (label, items) => `<details class="menu-wrap w"><summary class="icon-btn" aria-label="${label}">${ico('more')}</summary><div class="menu">${items}</div></details>`;
+  const found = {}; // A-19: how many rows each search box's screen shows (see tellMatches)
   const menuItem = (act, id, text, icon, danger = false) => `<button type="button" class="${danger ? 'danger' : ''}" data-act="${act}" data-id="${id}">${ico(icon)}${text}</button>`;
 
   // ---------- small helpers ----------
@@ -981,7 +1004,7 @@ const Engine = (() => {
     const last = S.settings.lastExportAt ? String(S.settings.lastExportAt).slice(0, 10) : '';
     const age = Engine.isDate(last) ? Engine.daysBetween(last, today()) : null;
     if (age !== null && age < 30) return '';
-    return `<div class="banner">${ico('download')}<div><b>Back up your records.</b> ${age === null ? 'You have not exported a backup yet.' : `Your last Excel backup was ${plural(age, 'day')} ago.`}</div><button class="btn small" type="button" data-act="export" ${S.downloads ? '' : 'disabled'}>${ico('download')}Export to Excel</button></div>`;
+    return `<div class="banner">${ico('download')}<div><b>Back up your records.</b> ${age === null ? 'You have not exported a backup yet.' : `Your last Excel backup was ${plural(age, 'day')} ago.`}</div><button class="btn small" type="button" data-act="export" ${S.downloads ? '' : 'disabled aria-describedby="bk-note"'}>${ico('download')}Export to Excel</button>${S.downloads ? '' : '<p class="hint" id="bk-note">Export is available when this page is open in Claude.</p>'}</div>`;
   }
 
   // One row with its own buttons: call, remind, record payment.
@@ -1149,6 +1172,7 @@ const Engine = (() => {
     const q = S.ui.loanQ.trim().toLowerCase();
     const titleNos = id => (M.titles.get(id) || []).map(t => t.titleNumber).join(' ');
     const rows = items.filter(F[f]).filter(x => !q || [x.b && x.b.name, x.b && x.b.phone, loanNo(x.l), titleNos(x.l.id)].join(' ').toLowerCase().includes(q)).sort(sortLoans);
+    found['loan-q'] = rows.length;
     return `<div class="page-head"><div><h1>Loans</h1><p class="lede">${plural(items.filter(F.open).length, 'active loan')} · ${plural(items.filter(F.closed).length, 'settled loan')}</p></div>
         <button class="btn primary w" type="button" data-act="new-loan">${ico('plus')}New loan</button></div>
       <div class="toolbar">
@@ -1287,6 +1311,7 @@ const Engine = (() => {
       ['Return note', returned ? esc(t.returnNote) : '', 'wide'],
       ['Notes', esc(t.notes), 'wide'],
     ].filter(x => x[1]);
+    const which = t.titleNumber ? `title ${esc(t.titleNumber)}${l ? `, ${loanNo(l)}` : ''}` : l ? `collateral for ${loanNo(l)}` : 'collateral with no title number'; // for screen readers: which card a button is on
     return `<article class="title-card ${returned ? 'is-returned' : ''}">
       <div class="title-top"><span class="deed">${esc(t.titleNumber || 'No title number')}</span>${state}</div>
       ${showLoan ? `<div class="row-sub">${l ? `<a href="#loan-${l.id}">${esc((b && b.name) || 'Unknown borrower')} · ${loanNo(l)}</a>${c ? ` · ${c.closed ? (c.interestOwed > 0.004 ? `principal repaid, ${money(c.interestOwed)} interest outstanding` : 'loan settled') : `${money(c.outstanding)} outstanding`}` : ''}` : 'Loan deleted'}</div>` : ''}
@@ -1294,8 +1319,8 @@ const Engine = (() => {
       ${photoStrip(t)}
       <div class="card-actions w">
         ${returned ? `<button class="btn small" type="button" data-act="unreturn-title" data-id="${t.id}">${ico('undo')}Undo return</button>`
-          : `<button class="btn small ${ready && main ? 'primary' : ''}" type="button" data-act="return-title" data-id="${t.id}">${ico('file-check')}Mark as returned</button>`}
-        ${dotsMenu('More collateral actions', menuItem('edit-title', t.id, 'Edit collateral', 'pencil') + '<hr>' + menuItem('del-title', t.id, 'Delete collateral', 'trash', true))}
+          : `<button class="btn small ${ready && main ? 'primary' : ''}" type="button" data-act="return-title" data-id="${t.id}" aria-label="Mark as returned, ${which}">${ico('file-check')}Mark as returned</button>`}
+        ${dotsMenu(`More collateral actions, ${which}`, menuItem('edit-title', t.id, 'Edit collateral', 'pencil') + '<hr>' + menuItem('del-title', t.id, 'Delete collateral', 'trash', true))}
       </div>
     </article>`;
   }
@@ -1309,6 +1334,7 @@ const Engine = (() => {
     const text = t => { const l = S.loans.get(t.loanId); return [t.titleNumber, t.location, t.ownerName, t.keptAt, t.docType, t.kind, l && nameOf(l.borrowerId), l && loanNo(l)].join(' ').toLowerCase(); };
     const rows = all.filter(F[f]).filter(t => !q || text(t).includes(q))
       .sort((a, b) => (readyToReturn(b, M) - readyToReturn(a, M)) || cmp(b.receivedDate, a.receivedDate));
+    found['title-q'] = rows.length;
     const held = all.filter(F.held);
     const heldValue = held.reduce((s, t) => s + (Number(t.value) || 0), 0);
     return `<div class="page-head"><div><h1>Collateral</h1><p class="lede">${plural(held.length, 'title')} held${heldValue ? ` · est. value ${moneyShort(heldValue)}` : ''}</p></div>
@@ -1338,6 +1364,7 @@ const Engine = (() => {
     const q = S.ui.borrowerQ.trim().toLowerCase();
     const all = [...S.borrowers.values()].sort(byName);
     const rows = all.filter(b => !q || [b.name, b.phone, b.phone2, b.idNumber, b.address, b.guarantorName].join(' ').toLowerCase().includes(q));
+    found['borrower-q'] = rows.length;
     return `<div class="page-head"><div><h1>Borrowers</h1><p class="lede">${plural(all.length, 'borrower')}</p></div>
         <button class="btn primary w" type="button" data-act="new-borrower">${ico('user-plus')}Add borrower</button></div>
       <div class="toolbar"><input class="search" id="borrower-q" type="search" placeholder="Search by name, phone or ID number" aria-label="Search borrowers" value="${esc(S.ui.borrowerQ)}"></div>
@@ -1368,8 +1395,7 @@ const Engine = (() => {
         <div class="detail-id"><div class="eyebrow">Borrower</div><h1>${esc(b.name || 'No name')}</h1>${t.behind ? `<div class="row-chips">${chip('In arrears', 'bad')}</div>` : ''}</div>
         <div class="head-actions w">
           <button class="btn primary" type="button" data-act="new-loan" data-borrower="${b.id}">${ico('plus')}New loan</button>
-          <button class="btn" type="button" data-act="edit-borrower" data-id="${b.id}">${ico('pencil')}Edit borrower</button>
-          ${moreMenu('More borrower actions', menuItem('del-borrower', b.id, 'Delete borrower', 'trash', true))}
+          ${moreMenu('More borrower actions', menuItem('edit-borrower', b.id, 'Edit borrower', 'pencil') + '<hr>' + menuItem('del-borrower', b.id, 'Delete borrower', 'trash', true))}
         </div>
       </div>
       ${contact.length ? `<dl class="contact">${contact.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`
@@ -1408,6 +1434,7 @@ const Engine = (() => {
     const q = S.ui.payQ.trim().toLowerCase();
     const text = p => { const l = S.loans.get(p.loanId); return [l && nameOf(l.borrowerId), l && loanNo(l), p.method, p.notes, String((Number(p.interest) || 0) + (Number(p.principal) || 0))].join(' ').toLowerCase(); };
     const shown = (sel === 'all' ? pays : pays.filter(p => p.date.startsWith(sel))).filter(p => !q || text(p).includes(q));
+    found['pay-q'] = shown.length;
     const sumI = shown.reduce((s, p) => s + (Number(p.interest) || 0), 0), sumP = shown.reduce((s, p) => s + (Number(p.principal) || 0), 0);
     const groups = groupBy(shown, p => p.date.slice(0, 7));
     return `<div class="page-head"><div><h1>Payments</h1><p class="lede">${plural(shown.length, 'payment')} · interest ${money(sumI)} · principal ${money(sumP)}</p></div>
@@ -1419,7 +1446,7 @@ const Engine = (() => {
         const i = list.reduce((s, p) => s + (Number(p.interest) || 0), 0), pr = list.reduce((s, p) => s + (Number(p.principal) || 0), 0);
         return `<section><div class="month-head"><h2>${fmtMonth(m)}</h2><span>Interest ${money(i)}${pr ? ` · principal ${money(pr)}` : ''}</span></div>
           <div class="list" role="list">${list.map(p => payRow(p, true)).join('')}</div></section>`;
-      }).join('') : `<div class="calm">${pays.length ? 'No payments match your search.' : 'No payments recorded.'}</div>`}`;
+      }).join('') : `<div class="calm">${pays.length ? 'No payments match your search.' : S.loans.size ? 'No payments recorded. Select “Record payment” to add one.' : 'No payments recorded. Create a loan first with “New loan”, then select “Record payment”.'}</div>`}`;
   }
 
   // Month by month over the last 12 months: interest due and collected, principal out and back.
@@ -1989,7 +2016,7 @@ const Engine = (() => {
         form.addEventListener('input', upd);
         form.querySelectorAll('[data-rate]').forEach(b => b.addEventListener('click', () => { rateIn.value = b.dataset.rate; upd(); }));
         const bsel = form.querySelector('#l-borrower');
-        bsel.addEventListener('change', () => { form.querySelector('#l-newb').hidden = bsel.value !== '__new'; if (bsel.value === '__new') form.querySelector('#l-bname').focus(); });
+        bsel.addEventListener('change', () => { form.querySelector('#l-newb').hidden = bsel.value !== '__new'; }); // A-21: focus stays on the list; the new fields come next
         const chk = form.querySelector('#l-hastitle');
         if (chk) chk.addEventListener('change', () => { form.querySelector('#l-titlefields').hidden = !chk.checked; });
         upd();
@@ -2062,7 +2089,7 @@ const Engine = (() => {
         ${field('p-notes', 'Reference / note', `<input id="p-notes" name="notes" autocomplete="off" value="${esc(P0.notes)}">`)}
       </div>
       <div class="infobox" id="p-sum" aria-live="polite"></div>
-      ${isNew ? '<label class="check"><input type="checkbox" id="p-receipt" name="showReceipt" checked><span>Show a receipt after saving<small>To send to the borrower by Telegram or keep as an image.</small></span></label>' : ''}`, 'Save payment'), {
+      ${isNew ? '<label class="check"><input type="checkbox" id="p-receipt" name="showReceipt" checked><span>Show a receipt after saving<small>To send to the borrower by Telegram or keep as an image.</small></span></label>' : ''}`, isNew && !payoff ? 'Record payment' : 'Save payment'), {
       onMount: form => {
         const el = id => form.querySelector('#' + id);
         let info = null;
@@ -2170,7 +2197,7 @@ const Engine = (() => {
       ${!isNew && returned ? `<div class="grid2">
         ${field('t-rdate', 'Return date', `<input id="t-rdate" name="returnedDate" type="date" value="${esc(T.returnedDate || '')}">`)}
         ${field('t-rto', 'Returned to', `<input id="t-rto" name="returnedTo" autocomplete="off" value="${esc(T.returnedTo)}">`)}</div>` : ''}
-      ${field('t-notes', 'Notes', `<textarea id="t-notes" name="notes" rows="2">${esc(T.notes)}</textarea>`)}`, isNew ? 'Save collateral' : 'Save changes'), {
+      ${field('t-notes', 'Notes', `<textarea id="t-notes" name="notes" rows="2">${esc(T.notes)}</textarea>`)}`, isNew ? 'Add collateral' : 'Save changes'), {
       onSubmit: async form => {
         const lid = fv(form, 'loanId');
         if (!S.loans.get(lid)) throw new UserError('Select the loan this collateral secures.', 't-loan');
@@ -2227,7 +2254,7 @@ const Engine = (() => {
           ${field('f-pdate', 'Promised date', `<input id="f-pdate" name="promiseDate" type="date" value="${esc(F.promiseDate || '')}">`, '', false, 'f-promise-note')}
           ${field('f-pamt', 'Promised amount', moneyIn('f-pamt', 'promiseAmount', F.promiseAmount || ''), '', false, 'f-promise-note')}
         </div>
-      </fieldset>`, isNew ? 'Save follow-up' : 'Save changes'), {
+      </fieldset>`, isNew ? 'Add follow-up' : 'Save changes'), {
       onSubmit: async form => {
         const date = fv(form, 'date'), pdate = fv(form, 'promiseDate');
         if (!Engine.isDate(date)) throw new UserError('Enter the date of the call, visit or message.', 'f-date');
@@ -2512,8 +2539,12 @@ const Engine = (() => {
   }
   async function unreturn(id) {
     const t = S.titles.get(id); if (!t) return;
-    if (!await ask({ title: `Undo return of ${t.titleNumber || 'this title'}?`, body: `Title ${esc(t.titleNumber || '')} will be listed as held again.`, ok: 'Undo return', danger: false })) return;
-    await guarded(async () => { await patch('titles/' + id, { status: 'Held', returnedDate: '', returnedTo: '', returnNote: '', updatedAt: new Date().toISOString() }); toast('Return undone'); }, 'The return wasn’t undone');
+    await guarded(async () => {
+      if (!await ask({ title: `Undo return of ${t.titleNumber || 'this title'}?`, body: `Title ${esc(t.titleNumber || '')} will be listed as held again.`, ok: 'Undo return', danger: false, busy: 'Undoing…', run: async () => {
+        await patch('titles/' + id, { status: 'Held', returnedDate: '', returnedTo: '', returnNote: '', updatedAt: new Date().toISOString() });
+      } })) return;
+      toast('Return undone');
+    }, 'The return wasn’t undone');
   }
 
   async function shrink(file) {
@@ -2554,7 +2585,7 @@ const Engine = (() => {
     const t = S.titles.get(titleId) || {};
     const d = $('#lightbox');
     fill(d, `<figure><img src="/_blob/${esc(assetId)}" alt="Photo of title ${esc(t.titleNumber || '')}">
-      <figcaption><span class="deed">${esc(t.titleNumber || 'Title paper')}</span><span class="btns">${S.assets && S.canWrite ? '<button class="btn small danger" type="button" id="lb-del">Delete photo</button>' : ''}<button class="btn small" type="button" id="lb-close">Close</button></span></figcaption></figure>`);
+      <figcaption><span class="deed">${esc(t.titleNumber || 'Title paper')}</span>${S.assets && S.canWrite ? `<button class="btn small quiet danger" type="button" id="lb-del">${ico('trash')}Delete photo</button>` : ''}<button class="btn small" type="button" id="lb-close" autofocus>Close</button></figcaption></figure>`);
     d.querySelector('#lb-close').addEventListener('click', () => d.close());
     const del = d.querySelector('#lb-del');
     if (del) del.addEventListener('click', async () => { d.close(); await deletePhoto(titleId, assetId); });
@@ -2740,12 +2771,25 @@ const Engine = (() => {
       case 'chart-month': showMonth(el.dataset.v); break;
     }
   });
+  // A-19: once typing stops, screen readers hear how many rows the search shows. Nothing changes on screen.
+  const NOUN = { 'loan-q': 'loan', 'title-q': 'collateral record', 'borrower-q': 'borrower', 'pay-q': 'payment' };
+  let matchTimer = 0;
+  function tellMatches(id) {
+    const out = $('#search-status');
+    clearTimeout(matchTimer); out.textContent = '';
+    matchTimer = setTimeout(() => {
+      const box = document.getElementById(id);
+      if (!box || found[id] == null) return;
+      const n = found[id], noun = NOUN[id];
+      out.textContent = box.value.trim() ? `${n ? plural(n, noun) : `No ${noun}s`} found.` : `Search cleared. ${plural(n, noun)} shown.`;
+    }, 700);
+  }
   document.addEventListener('input', e => {
     rememberDraft(e.target);
     if (e.target.form && e.target.form.id === 'tpl-form') checkTemplates();
     markUnsaved();
     const k = { 'loan-q': 'loanQ', 'title-q': 'titleQ', 'borrower-q': 'borrowerQ', 'pay-q': 'payQ' }[e.target.id];
-    if (k) { S.ui[k] = e.target.value; render(); }
+    if (k) { S.ui[k] = e.target.value; render(); tellMatches(e.target.id); }
   });
   document.addEventListener('change', e => {
     rememberDraft(e.target);
@@ -2813,9 +2857,15 @@ const Engine = (() => {
     }
     finally { stopWorking(busy); refocus(memo); }
   });
+  let failSeq = 0;
   document.addEventListener('error', e => {
     const img = e.target;
-    if (img && img.tagName === 'IMG' && img.closest('.thumb')) img.closest('.thumb').classList.add('broken');
+    if (!img || img.tagName !== 'IMG') return;
+    const thumb = img.closest('.thumb');
+    if (thumb) { // A-27: the square says why it is empty; screen readers hear it after the button's name
+      thumb.classList.add('broken');
+      if (!thumb.querySelector('.photo-fail')) { const id = 'photo-fail-' + (++failSeq); thumb.insertAdjacentHTML('beforeend', `<span class="photo-fail" id="${id}">Photo couldn’t be loaded</span>`); thumb.setAttribute('aria-describedby', id); }
+    } else if (img.closest('#lightbox')) img.outerHTML = '<p class="photo-fail">Photo couldn’t be loaded</p>';
   }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('details.menu-wrap[open]').forEach(m => { m.open = false; m.querySelector('summary').focus(); }); });
   window.addEventListener('hashchange', () => { S.ui.formErrors = {}; /* drafts stay: text typed in Settings and not saved is there on coming back (B-10) */ document.querySelectorAll('details.menu-wrap[open]').forEach(m => { m.open = false; }); render(); window.scrollTo(0, 0); screenHeading().focus({ preventScroll: true }); });
@@ -2823,7 +2873,7 @@ const Engine = (() => {
   // so neither covers the focused element (see html in the styles).
   const header = $('.top'), tabBar = $('.tabs');
   const barHeights = () => {
-    document.documentElement.style.setProperty('--top-h', header.offsetHeight + 'px');
+    document.documentElement.style.setProperty('--top-h', (getComputedStyle(header).position === 'sticky' ? header.offsetHeight : 0) + 'px'); // a header that scrolls away covers nothing
     document.documentElement.style.setProperty('--bottom-h', (getComputedStyle(tabBar).position === 'fixed' ? tabBar.offsetHeight : 0) + 'px');
   };
   barHeights();
@@ -2852,7 +2902,7 @@ const Engine = (() => {
     if (!m.open || !menu) return;
     const s = m.querySelector('summary').getBoundingClientRect(), h = menu.getBoundingClientRect().height;
     const floor = innerHeight - (getComputedStyle(tabBar).position === 'fixed' ? tabBar.offsetHeight : 0) - 8;
-    const ceiling = header.getBoundingClientRect().bottom + 8;
+    const ceiling = Math.max(0, header.getBoundingClientRect().bottom) + 8; // the header may have scrolled away on a very short screen
     if (s.bottom + 6 + h > floor && (s.top - 6 - h >= ceiling || s.top - ceiling > floor - s.bottom)) m.classList.add('up');
   }
   document.addEventListener('toggle', e => { if (e.target.matches && e.target.matches('details.menu-wrap')) placeMenu(e.target); }, true);
