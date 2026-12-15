@@ -2414,7 +2414,7 @@ const Engine = (() => {
     g.fillStyle = '#14201C'; g.font = `700 26px ${F}`; g.fillText(S.settings.businessName || 'KamChey', pad, y);
     g.font = `400 15px ${F}`; g.fillStyle = '#56655F';
     if (S.settings.businessPhone) g.fillText(S.settings.businessPhone, pad, y + 24);
-    g.textAlign = 'right'; g.fillStyle = '#14201C'; g.font = `600 18px ${F}`; g.fillText(R.no || 'No number not saved yet', W - pad, y);
+    g.textAlign = 'right'; g.fillStyle = '#14201C'; g.font = `600 18px ${F}`; g.fillText(R.no || '(number not saved yet)', W - pad, y);
     g.textAlign = 'left'; y += 72;
     g.fillStyle = '#14201C'; g.font = `700 22px ${F}`; g.fillText(RL.title[0], pad, y);
     const tw = g.measureText(RL.title[0]).width;
